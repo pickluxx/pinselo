@@ -111,7 +111,7 @@ final class Analysis {
 
     // MARK: Verkleinern
 
-    private static func shrink(_ image: PixelImage, to longest: Int) -> [Plane] {
+    static func shrink(_ image: PixelImage, to longest: Int) -> [Plane] {
         let f = max(1, Double(max(image.width, image.height)) / Double(longest))
         let w = max(1, Int(Double(image.width) / f)), h = max(1, Int(Double(image.height) / f))
         let out = (0..<3).map { _ in Plane(w, h) }
@@ -264,6 +264,13 @@ final class Analysis {
         s.opacity = min(85, max(60, 60 + (unrest - 0.004) / 0.016 * 25)).rounded()
         s.texture = 100
         s.skinOnly = true
+        let shine = Gloss(image).amount(image) { [self] x, y in
+            let i = min(height - 1, Int(Double(y) / scale)) * width + min(width - 1, Int(Double(x) / scale))
+            return protected.data[i] == 0
+        }
+        // Bezug auf die Hautfläche statt auf das ganze Bild.
+        s.shine = min(70, shine * Double(width * height) / Double(area) * 12000).rounded()
+        if s.shine < 10 { s.shine = 0 }
         return s
     }
 

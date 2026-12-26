@@ -4,7 +4,7 @@
 
 [English](README.md) · **Deutsch**
 
-> **Beta 0.1.0-beta.2**. Bitte nur mit Kopien deiner Fotos arbeiten.
+> **Beta 0.1.0-beta.3**. Bitte nur mit Kopien deiner Fotos arbeiten.
 
 ![Pinselo mit einer markierten Stelle](docs/screenshot-de.png)
 
@@ -16,7 +16,7 @@ Einziger fremder Bestandteil ist das KI-Modell LaMa, es steckt fertig umgewandel
 
 Voraussetzung: Mac mit Apple Silicon, macOS 13 oder neuer.
 
-1. `Pinselo-0.1.0-beta.2.dmg` aus den [Releases](https://github.com/pickluxx/pinselo/releases) laden und öffnen.
+1. `Pinselo-0.1.0-beta.3.dmg` aus den [Releases](https://github.com/pickluxx/pinselo/releases) laden und öffnen.
 2. **Pinselo** auf **Applications** (Programme) ziehen.
 
 Beim ersten Start blockiert macOS die App, weil die App nicht bei Apple notarisiert ist.
@@ -37,21 +37,33 @@ Entfernen: App in den Papierkorb legen.
      Muttermale), dann *Entfernen*. Eine gemalte Maske begrenzt die Suche.
    - *Porträt retuschieren* erkennt Gesicht und Haut, schützt Augen, Brauen und Lippen und
      stellt die Regler ein. Sie lassen sich danach live nachstellen.
-5. *Zurücksetzen* (Cmd + R) führt zum Originalbild zurück und stellt alle Regler auf Standard.
+5. **Glanz reduzieren** dämpft helle, blasse Glanzstellen auf der Haut, die Poren bleiben.
+6. **Korrekturpinsel:** Nach der Porträt-Retusche malen, um die Wirkung stellenweise zurückzunehmen oder wieder aufzutragen.
+7. **Reparieren:** Über einen Fleck malen, beim Loslassen wird er ausgebessert.
+8. *Zurücksetzen* (Cmd + R) führt zum Originalbild zurück und stellt alle Regler auf Standard.
    *Rückgängig* holt alles wieder.
-6. *Sichern unter …* als TIFF, PNG, JPEG oder HEIC.
+9. *Sichern unter …* als TIFF, PNG, JPEG oder HEIC.
 
 | Eingabe | Wirkung |
 |---|---|
-| Alt oder rechte Taste + Ziehen | Radieren |
-| `X` | Malen, Radieren |
+| Cmd + `+`, Cmd + `-` | Vergrößern, verkleinern |
+| Cmd + 0, Cmd + 1 | Einpassen, Originalgröße |
+| B, E, J | Malen, Radieren, Reparieren |
+| X | Malen und Radieren wechseln |
+| Alt oder rechte Taste + Ziehen | Gegenteil des gewählten Pinsels |
 | `,` und `.` | Pinsel kleiner, größer |
-| Eingabetaste | Werkzeug ausführen |
-| Leertaste + Ziehen, Zwei-Finger-Scrollen | Verschieben |
+| Umschalt + `,` und Umschalt + `.` | Pinsel härter, weicher |
 | Pinch, Cmd + Scrollen, Mausrad | Zoomen |
-| Cmd + 0, Cmd + 1 | Einpassen, 100 % |
-| `Y` | Nachher, Geteilt, Vorher |
-| Cmd + Z, Umschalt + Cmd + Z | Rückgängig, Wiederholen |
+| Leertaste + Ziehen, Zwei-Finger-Scrollen | Verschieben |
+| Y | Nachher, Geteilt, Vorher |
+| Umschalt + Cmd + E, Umschalt + Cmd + H | Objekte entfernen, Haut & Porträt |
+| Umschalt + Cmd + A | Automatik ausführen |
+| Eingabetaste | Werkzeug ausführen |
+| Cmd + D, Umschalt + Cmd + I | Maske leeren, umkehren |
+| Cmd + Z, Umschalt + Cmd + Z | Rückgängig, wiederholen |
+| Cmd + R | Zurücksetzen |
+| Cmd + O, Cmd + S | Öffnen, sichern unter |
+| Esc | Berechnung stoppen |
 
 ## Sprache und Darstellung
 

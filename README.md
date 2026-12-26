@@ -6,7 +6,7 @@
 
 Remove objects and retouch skin on your Mac. Everything runs locally: the app makes no network connections.
 
-> **Beta 0.1.0-beta.2**. Please work on copies of your photos.
+> **Beta 0.1.0-beta.3**. Please work on copies of your photos.
 
 ![Pinselo with a marked area](docs/screenshot-en.png)
 
@@ -14,7 +14,7 @@ Remove objects and retouch skin on your Mac. Everything runs locally: the app ma
 
 Requires a Mac with Apple silicon and macOS 13 or later. Tested on macOS 27 only so far.
 
-1. Download `Pinselo-0.1.0-beta.2.dmg` from [Releases](https://github.com/pickluxx/pinselo/releases) and open it.
+1. Download `Pinselo-0.1.0-beta.3.dmg` from [Releases](https://github.com/pickluxx/pinselo/releases) and open it.
 2. Drag **Pinselo** to **Applications**.
 
 macOS blocks the first launch because the app is not notarized by Apple. Allow it under
@@ -25,6 +25,9 @@ macOS blocks the first launch because the app is not notarized by Apple. Allow i
 - **Remove objects:** paint over something and the LaMa model fills it in.
 - **Find blemishes automatically:** skin blemishes, or dust spots if there is no face in the image. *Mark First* lets you check them before removal.
 - **Skin & portrait:** evens out skin tone, keeps pores, protects eyes, brows and lips. Sliders update live.
+- **Reduce shine:** tones down pale highlights on skin and keeps the pores.
+- **Correction brush:** after a portrait retouch, paint to take the effect back or apply it again in places.
+- **Healing brush:** paint over a spot, it is fixed when you let go.
 - **Before/after split, undo, reset**, 8 and 16 bit, TIFF, PNG, JPEG and HEIC.
 - English, German, French, Spanish, Italian and Dutch. Light and dark mode follow the system.
 
@@ -32,15 +35,24 @@ macOS blocks the first launch because the app is not notarized by Apple. Allow i
 
 | Input | Effect |
 |---|---|
-| Option or right button + drag | Erase |
-| `X` | Switch between paint and erase |
-| `,` and `.` | Smaller, larger brush |
-| Return | Run the tool |
-| Space + drag, two-finger scroll | Pan |
-| Pinch, Cmd + scroll, mouse wheel | Zoom |
+| Cmd + `+`, Cmd + `-` | Zoom in, out |
 | Cmd + 0, Cmd + 1 | Fit, actual size |
-| `Y` | After, split, before |
-| Cmd + Z, Shift + Cmd + Z, Cmd + R | Undo, redo, reset |
+| B, E, J | Paint, erase, heal |
+| X | Switch paint and erase |
+| Option or right button + drag | Opposite brush |
+| `,` and `.` | Smaller, larger brush |
+| Shift + `,` and Shift + `.` | Harder, softer brush |
+| Pinch, Cmd + scroll, mouse wheel | Zoom |
+| Space + drag, two-finger scroll | Pan |
+| Y | After, split, before |
+| Shift + Cmd + E, Shift + Cmd + H | Remove Objects, Skin & Portrait |
+| Shift + Cmd + A | Run automatic |
+| Return | Run tool |
+| Cmd + D, Shift + Cmd + I | Clear, invert mask |
+| Cmd + Z, Shift + Cmd + Z | Undo, redo |
+| Cmd + R | Reset |
+| Cmd + O, Cmd + S | Open, save as |
+| Esc | Stop processing |
 
 ## Known limits
 

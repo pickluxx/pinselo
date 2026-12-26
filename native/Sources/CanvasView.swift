@@ -53,6 +53,7 @@ final class CanvasNSView: NSView {
         model.onNewImage = { [weak self] in self?.fit(animated: false); self?.moveSplit(animated: false); self?.window?.makeFirstResponder(self) }
         model.onBrushChange = { [weak self] in self?.previewBrush() }
         model.onFit = { [weak self] in self?.fit(animated: true) }
+        model.onZoom = { [weak self] in self?.zoomStep($0) }
         model.onActualSize = { [weak self] in
             guard let self else { return }
             self.zoom(by: 1 / self.density / self.zoom, at: CGPoint(x: self.open.midX, y: self.open.midY), animated: true)
@@ -188,10 +189,11 @@ final class CanvasNSView: NSView {
     private func updateRing() {
         let over = open.contains(last) && !spaceDown && !nearSplit(last)
         let p = over ? last : CGPoint(x: open.midX, y: open.midY)
-        let show = model.editor != nil && model.viewMode != .before && (over ? model.ready : preview != nil)
+        let show = model.editor != nil && model.viewMode != .before && (over ? model.canPaint : preview != nil)
         let r = max(3, model.brush.radius * zoom), inner = r * (1 - model.brush.softness)
         var erase = model.brush.erasing
-        if case .paint(let now) = drag { erase = now } else if over, NSEvent.modifierFlags.contains(.option) { erase.toggle() }
+        if model.isLive { erase = !model.correctionAdds }
+        if case .paint(let now) = drag { erase = model.isLive ? now == model.correctionAdds : now } else if over, NSEvent.modifierFlags.contains(.option) { erase.toggle() }
         for shape in [cursorRing, cursorShadow] {
             shape.isHidden = !show
             shape.path = CGPath(ellipseIn: CGRect(x: p.x - r, y: p.y - r, width: 2 * r, height: 2 * r), transform: nil)
@@ -229,6 +231,14 @@ final class CanvasNSView: NSView {
         let k = new / zoom
         fitted = false
         aim(zoom: new, CGPoint(x: p.x - (p.x - origin.x) * k, y: p.y - (p.y - origin.y) * k), animated: animated)
+    }
+    /// Tastatur: zoomt um die Bildmitte. Schnelle Anschläge summieren sich, auch während der Bewegung.
+    private func zoomStep(_ factor: Double) {
+        guard image != nil else { return }
+        let old = zoomSpring.target, new = min(32, old * factor), k = new / old, c = CGPoint(x: open.midX, y: open.midY)
+        if new <= lowest { return fit(animated: true) }
+        fitted = false
+        aim(zoom: new, CGPoint(x: c.x - (c.x - xSpring.target) * k, y: c.y - (c.y - ySpring.target) * k), animated: true)
     }
     private func pan(_ dx: Double, _ dy: Double) {
         let l = limits(zoom), o = origin
@@ -278,8 +288,9 @@ final class CanvasNSView: NSView {
             splitSpring.jump(to: splitSpring.value)
             grab = last.x - splitSpring.value
             tracker.start(last)
-        } else if model.editor != nil, model.busy == nil, model.viewMode != .before {
-            let erase = model.brush.erasing != (eraseButton || e.modifierFlags.contains(.option))
+        } else if model.canPaint, model.viewMode != .before {
+            let other = eraseButton || e.modifierFlags.contains(.option)
+            let erase = model.isLive ? other : (model.brush.erasing != other)
             drag = .paint(erase: erase)
             strokeStart = model.mask.copy()
             dirty = nil
@@ -295,7 +306,8 @@ final class CanvasNSView: NSView {
     }
     private func dab(_ p: CGPoint, _ erase: Bool) {
         let q = toImage(p)
-        if let r = model.brush.dab(model.mask, q.x, q.y, erase: erase) { dirty = dirty?.union(r) ?? r }
+        // Der Korrekturpinsel zeichnet immer auf, ob er zurücknimmt oder aufträgt, entscheidet das Modell.
+        if let r = model.brush.dab(model.mask, q.x, q.y, erase: erase && !model.isLive) { dirty = dirty?.union(r) ?? r }
     }
     private func move(_ e: NSEvent) {
         let p = convert(e.locationInWindow, from: nil)
@@ -321,7 +333,7 @@ final class CanvasNSView: NSView {
         updateRing()
     }
     private func end() {
-        if case .paint = drag, let start = strokeStart, let dirty { model.strokeEnded(dirty, before: start.extract(dirty)) }
+        if case .paint(let erase) = drag, let start = strokeStart, let dirty { model.strokeEnded(dirty, before: start.extract(dirty), erase: erase) }
         let v = tracker.velocity
         switch drag {
         case .pan:
@@ -369,7 +381,13 @@ final class CanvasNSView: NSView {
         case " ": spaceDown = true; updateRing()
         case ",", "[": model.brush.radius = max(1, model.brush.radius / 1.2)
         case ".", "]": model.brush.radius = min(model.maxBrush, model.brush.radius * 1.2)
-        case "x": model.brush.erasing.toggle()
+        case ";", "<", "{": model.brush.softness = max(0, model.brush.softness - 0.1)
+        case ":", ">", "}": model.brush.softness = min(1, model.brush.softness + 0.1)
+        case "x": if model.isLive { model.correctionAdds.toggle() } else { model.brush.erasing.toggle(); model.healing = false }
+        case "b": if model.isLive { model.correctionAdds = true } else { model.brush.erasing = false; model.healing = false }
+        case "e": if model.isLive { model.correctionAdds = false } else { model.brush.erasing = true; model.healing = false }
+        case "j": guard model.ready else { return }; model.skinTool = false; model.brush.erasing = false; model.healing = true
+        case "\u{1b}": model.cancelWork()
         case "y": model.viewMode = ViewMode(rawValue: (model.viewMode.rawValue + 1) % 3)!
         case "\r": model.runTool()
         default: super.keyDown(with: e)

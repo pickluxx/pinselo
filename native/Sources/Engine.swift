@@ -124,6 +124,101 @@ final class LamaModel {
     }
 }
 
+/// Findet Glanz auf der Haut: heller und farbloser als die Haut ringsum. Der Vergleichston stammt nur aus
+/// matter Haut der Umgebung und wird in kleiner Auflösung berechnet, die Struktur bleibt vom Original.
+final class Gloss {
+    private let scale: Double, tone: [Plane], near: Plane
+    private var broad: [Plane] = []                 // Änderung für breite Glanzflächen, in kleiner Auflösung
+
+    init(_ image: PixelImage) {
+        let rgb = Analysis.shrink(image, to: 1200), (R, G, B) = (rgb[0].p, rgb[1].p, rgb[2].p)
+        scale = Double(image.width) / Double(rgb[0].width)
+        let luma = rgb[0].map { 0.299 * R[$0] + 0.587 * G[$0] + 0.114 * B[$0] }
+        let skin = luma.map { i -> Float in
+            let cr = (R[i] - luma.p[i]) * 0.713 + 0.5, cb = (B[i] - luma.p[i]) * 0.564 + 0.5
+            let d = (pow((cr - 0.6) / 0.095, 2) + pow((cb - 0.4) / 0.115, 2)).squareRoot()
+            return min(1, max(0, (1.25 - d) / 0.5)) * min(1, luma.p[i] / 0.15)
+        }
+        // Der Vergleichsbereich folgt der Größe der Hautfläche, damit auch breite Glanzstellen hineinpassen.
+        let size = (0..<skin.count).reduce(Float(0)) { $0 + skin.p[$1] }.squareRoot()
+        let sigma = min(105, max(5, size * 0.13))
+        func average(_ v: Plane, _ w: Plane) -> Plane {
+            let a = Filters.gauss(v.map { v.p[$0] * w.p[$0] }, sigma), b = Filters.gauss(w, sigma)
+            return a.map { a.p[$0] / max(1e-4, b.p[$0]) }
+        }
+        // Ausgangspunkt ist die mittlere Haut des Bildes, danach der Ton der Umgebung. Helle Stellen (Glanz) und
+        // dunkle (Haare, Brauen, Schatten) zählen kaum, sonst wandert der Vergleichston weg.
+        let values = (0..<skin.count).filter { skin.p[$0] > 0.6 }.map { luma.p[$0] }.sorted()
+        let middle = values.isEmpty ? 0.5 : values[values.count / 2]
+        var matte = skin.map { skin.p[$0] * (abs(luma.p[$0] / middle - 1) < 0.2 ? 1 : 0.02) }
+        for _ in 0..<2 {
+            let mean = average(luma, matte)
+            matte = skin.map { i in let q = luma.p[i] / max(0.02, mean.p[i]); return skin.p[i] * (q > 0.86 && q < 1.08 ? 1 : 0.02) }
+        }
+        tone = rgb.map { average($0, matte) }
+        // Weißer Glanz hat keine Hautfarbe mehr. Von Haut umschlossene Löcher zählen deshalb mit, Flächen daneben nicht.
+        let r = max(2, Int(sigma * 0.8)), wide = Filters.maximum(skin, r), shrunk = Filters.maximum(wide.map { 1 - wide.p[$0] }, r)
+        near = Filters.gauss(shrunk.map { min(1, max(0, (1 - shrunk.p[$0] - 0.3) / 0.4)) }, 1.5)
+        // Auf leicht geglätteten Farben rechnen: Die Poren bleiben vollständig erhalten.
+        let soft = rgb.map { Filters.gauss($0, 2) }, out = rgb.map { _ in Plane(luma.width, luma.height) }
+        for i in 0..<luma.count where near.p[i] > 0 {
+            let c = Gloss.dull((soft[0].p[i], soft[1].p[i], soft[2].p[i]), (tone[0].p[i], tone[1].p[i], tone[2].p[i]), near.p[i], from: 0)
+            out[0].p[i] = c.0; out[1].p[i] = c.1; out[2].p[i] = c.2
+        }
+        broad = out
+    }
+
+    /// Mittlere Aufhellung durch Glanz, bezogen auf die Fläche, in der `counts` zutrifft (Bildkoordinaten).
+    func amount(_ image: PixelImage, where counts: (Int, Int) -> Bool) -> Double {
+        let step = max(1, Int(scale.rounded())), w = image.width / step, h = image.height / step
+        guard w > 0, h > 0 else { return 0 }
+        var sum = 0.0, n = 0.0
+        for y in 0..<h { for x in 0..<w where counts(x * step, y * step) {
+            let p = image.at(x * step, y * step), c = change((Float(p[0]) / 65535, Float(p[1]) / 65535, Float(p[2]) / 65535), x * step, y * step)
+            sum -= Double(0.299 * c.0 + 0.587 * c.1 + 0.114 * c.2); n += 1
+        } }
+        return n > 0 ? sum / n : 0
+    }
+
+    private func sample(_ p: Plane, _ x: Int, _ y: Int) -> Float {
+        let u = min(max((Double(x) + 0.5) / scale - 0.5, 0), Double(p.width - 1)), v = min(max((Double(y) + 0.5) / scale - 0.5, 0), Double(p.height - 1))
+        let i = Int(u), j = Int(v), i1 = min(i + 1, p.width - 1), j1 = min(j + 1, p.height - 1), fx = Float(u - Double(i)), fy = Float(v - Double(j))
+        let a = p.p[j * p.width + i] * (1 - fx) + p.p[j * p.width + i1] * fx, b = p.p[j1 * p.width + i] * (1 - fx) + p.p[j1 * p.width + i1] * fx
+        return a * (1 - fy) + b * fy
+    }
+
+    /// Staucht, was über dem Hautton liegt, und gibt ihm dessen Farbe. Die Kurve steigt durchgehend: Hellere
+    /// Stellen bleiben heller als ihr Rand, sonst entstünden Ringe.
+    private static func dull(_ v: (Float, Float, Float), _ t: (Float, Float, Float), _ close: Float, from start: Float) -> (Float, Float, Float) {
+        let level = 0.299 * t.0 + 0.587 * t.1 + 0.114 * t.2, l = 0.299 * v.0 + 0.587 * v.1 + 0.114 * v.2
+        let base = level * 1.02 + start, over = l - base
+        if over <= 0 || level < 0.08 { return (0, 0, 0) }
+        let color = (v.0 - v.2) / max(l, 0.05), usual = max(0.05, (t.0 - t.2) / level)
+        let pale = min(1, max(0, 0.96 - color / usual) * 4)     // Glanz ist weißlich, hell beleuchtete Haut behält ihre Farbe
+        let k = close * pale * min(1, over / 0.015), f = (base + 0.035 * over / (0.035 + over)) / level
+        return ((t.0 * f - v.0) * k, (t.1 * f - v.1) * k, (t.2 * f - v.2) * k)
+    }
+
+    private func change(_ v: (Float, Float, Float), _ x: Int, _ y: Int) -> (Float, Float, Float) {
+        let close = sample(near, x, y)
+        if close <= 0 { return (0, 0, 0) }
+        let d = (sample(broad[0], x, y), sample(broad[1], x, y), sample(broad[2], x, y))
+        // Feine Lichtpunkte, die nach dem Abdunkeln der Fläche noch herausstechen.
+        let e = Gloss.dull((v.0 + d.0, v.1 + d.1, v.2 + d.2), (sample(tone[0], x, y), sample(tone[1], x, y), sample(tone[2], x, y)), close, from: 0.09)
+        return (d.0 + e.0, d.1 + e.1, d.2 + e.2)
+    }
+
+    /// Farbänderung je Kanal bei voller Stärke für den Bildausschnitt.
+    func correction(_ base: [Plane], _ area: Region) -> [Plane] {
+        let out = base.map { _ in Plane(area.width, area.height) }
+        for y in 0..<area.height { for x in 0..<area.width {
+            let i = y * area.width + x, c = change((base[0].p[i], base[1].p[i], base[2].p[i]), area.x0 + x, area.y0 + y)
+            out[0].p[i] = c.0; out[1].p[i] = c.1; out[2].p[i] = c.2
+        } }
+        return out
+    }
+}
+
 enum Engine {
     static func apply(_ step: Step, to image: PixelImage, work: Work) throws {
         switch step.tool {
@@ -313,7 +408,7 @@ enum Engine {
 
     /// Frequenztrennung: Farbflecken glätten, Poren behalten, Konturen schützen.
     static func retouchSkin(_ image: PixelImage, mask: Mask?, _ s: SkinSettings, work: Work) throws {
-        guard s.opacity > 0, let area = mask == nil ? image.bounds : mask!.bounds() else { return }
+        guard s.opacity > 0 || s.shine > 0, let area = mask == nil ? image.bounds : mask!.bounds() else { return }
         let r = max(2, Int(s.radius.rounded())), fine = max(0.8, Float(r) / 6), feather = max(1, Float(r) / 3)
         // Kontraste deutlich über dieser Schwelle gelten als Kontur.
         let eps = pow(0.004 + 0.045 * Float(s.smooth) / 100, 2)
@@ -327,6 +422,7 @@ enum Engine {
                 tiles.append(Region(x0: x, y0: y, x1: min(x + tile, area.x1), y1: min(y + tile, area.y1)))
             }
         }
+        let gloss = s.shine > 0 ? Gloss(image) : nil, matte = Float(s.shine) / 100
         let lock = NSLock()
         var done = 0
         original.withUnsafeBufferPointer { src in
@@ -360,6 +456,7 @@ enum Engine {
                         }, feather)
                     } else { weight = luma.map { _ in 1 } }
 
+                    let shine = gloss?.correction(base, o)
                     for c in 0..<3 {
                         let b = base[c].p, meanC = Filters.box(base[c], r)
                         let cross = Filters.box(luma.map { luma.p[$0] * b[$0] }, r)
@@ -370,12 +467,13 @@ enum Engine {
                             let m = mask?.row(y)
                             for x in t.x0..<t.x1 {
                                 let i = (y - o.y0) * o.width + x - o.x0
-                                let a = opacity * min(1, weight.p[i]) * (m.map { Float($0[x]) / 255 } ?? 1)
-                                if a < 0.002 { continue }
+                                let masked = m.map { Float($0[x]) / 255 } ?? 1
+                                let a = opacity * min(1, weight.p[i]) * masked, dull = (shine?[c].p[i] ?? 0) * matte * masked
+                                if a < 0.002 && abs(dull) < 1e-5 { continue }
                                 let smooth = b[i] + (gain.p[i] * luma.p[i] + shift.p[i] - b[i]) * flat.p[i]
                                 let new = smooth + (rgb[c].p[i] - b[i]) * texture
                                 let old = rgb[c].p[i]
-                                image.at(x, y)[c] = UInt16((min(1, max(0, old + (new - old) * a)) * 65535).rounded())
+                                image.at(x, y)[c] = UInt16((min(1, max(0, old + (new - old) * a + dull)) * 65535).rounded())
                             }
                         }
                     }
@@ -409,8 +507,8 @@ final class Editor {
 
     /// Führt den Schritt aus. Bei Fehler oder Abbruch bleibt der alte Zustand erhalten.
     @discardableResult
-    func apply(_ step: Step, work: Work = Work()) throws -> Region? {
-        guard let region = Engine.affected(step, current) else { return nil }
+    func apply(_ step: Step, work: Work = Work(), evenIfEmpty: Bool = false) throws -> Region? {
+        guard let region = Engine.affected(step, current) ?? (evenIfEmpty ? Region(x0: 0, y0: 0, x1: 1, y1: 1) : nil) else { return nil }
         let before = current.extract(region)
         do { try Engine.apply(step, to: current, work: work) } catch {
             current.insert(before, at: region)
@@ -424,8 +522,9 @@ final class Editor {
 
     /// Rechnet den letzten Schritt mit neuen Werten.
     func replaceLast(with step: Step, work: Work) throws -> Region? {
-        undo()
-        do { return try apply(step, work: work) } catch { redo(); throw error }
+        // Der alte Bereich gehört zur Neuzeichnung, auch wenn die Maske kleiner geworden ist.
+        guard let old = undo() else { return nil }
+        do { return try apply(step, work: work, evenIfEmpty: true).map { $0.union(old) } ?? old } catch { redo(); throw error }
     }
 
     /// Zurück zum Original. Zählt als ein Schritt im Verlauf und lässt sich zurücknehmen.

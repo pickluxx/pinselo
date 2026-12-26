@@ -94,6 +94,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     @objc func redoStep() { model.redo() }
     @objc func reset() { model.reset() }
     @objc func setLanguage(_ item: NSMenuItem) { model.choose(language: item.representedObject as? String) }
+    @objc func zoomIn() { model.onZoom?(1.4) }
+    @objc func zoomOut() { model.onZoom?(1 / 1.4) }
+    @objc func chooseRemove() { model.skinTool = false }
+    @objc func chooseSkin() { model.skinTool = true }
+    @objc func automatic() { model.runAutomatic() }
+    @objc func runTool() { model.runTool() }
+    @objc func clearMask() { model.replaceMask(nil) }
+    @objc func invertMask() { model.replaceMask { 255 - $0 } }
+    @objc func shortcuts() { model.showShortcuts = true }
     @objc func fit() { model.onFit?() }
     @objc func actualSize() { model.onActualSize?() }
 
@@ -104,7 +113,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         case #selector(undoStep): return model.canUndo
         case #selector(redoStep): return model.canRedo
         case #selector(reset): return model.canReset
-        case #selector(fit), #selector(actualSize): return model.editor != nil
+        case #selector(fit), #selector(actualSize), #selector(zoomIn), #selector(zoomOut): return model.editor != nil
+        case #selector(chooseRemove): item.state = model.skinTool ? .off : .on; return model.editor != nil && model.ready
+        case #selector(chooseSkin): item.state = model.skinTool ? .on : .off; return model.editor != nil && model.ready
+        case #selector(automatic): return model.editor != nil && model.busy == nil && !(model.skinTool && model.isLive)
+        case #selector(runTool): return model.busy == nil && (model.hasMask || model.skinTool && !model.isLive && model.editor != nil)
+        case #selector(clearMask): return model.busy == nil && model.hasMask
+        case #selector(invertMask): return model.busy == nil && model.editor != nil && !model.isLive
         default: return true
         }
     }
@@ -137,7 +152,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         add(L(.file), [item(L(.open), #selector(openImage), "o"), item(L(.saveAs), #selector(saveAs), "s"), .separator(),
                        item(L(.close), #selector(NSWindow.performClose(_:)), "w", own: false)])
         add(L(.edit), [item(L(.undo), #selector(undoStep), "z"), item(L(.redo), #selector(redoStep), "Z"), .separator(), item(L(.reset), #selector(reset), "r")])
-        add(L(.viewMenu), [item(L(.fit), #selector(fit), "0"), item(L(.actualSize), #selector(actualSize), "1")])
+        func item(_ title: String, _ action: Selector, _ key: String, _ flags: NSEvent.ModifierFlags) -> NSMenuItem {
+            let i = item(title, action, key)
+            i.keyEquivalentModifierMask = flags
+            return i
+        }
+        add(L(.toolMenu), [item(L(.removeTool), #selector(chooseRemove), "e", [.command, .shift]), item(L(.skinTool), #selector(chooseSkin), "h", [.command, .shift]), .separator(),
+                           item(L(.runAutomatic), #selector(automatic), "a", [.command, .shift]), item(L(.runTool), #selector(runTool), "\r"), .separator(),
+                           item(L(.clearMask), #selector(clearMask), "d"), item(L(.invert), #selector(invertMask), "i", [.command, .shift])])
+        // Auf US-Tastaturen liegt das Plus auf der Taste „=“: unsichtbarer zweiter Eintrag.
+        let plain = item(L(.zoomIn), #selector(zoomIn), "=")
+        plain.isHidden = true
+        plain.allowsKeyEquivalentWhenHidden = true
+        add(L(.viewMenu), [item(L(.zoomIn), #selector(zoomIn), "+"), plain, item(L(.zoomOut), #selector(zoomOut), "-"), .separator(), item(L(.fit), #selector(fit), "0"), item(L(.actualSize), #selector(actualSize), "1")])
+        add(L(.help), [item(L(.shortcuts), #selector(shortcuts), "/")])
         return bar
     }
 }

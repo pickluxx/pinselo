@@ -7,6 +7,20 @@ struct SkinSettings: Codable, Equatable {
     var texture = 100.0         // 0…150, 100 = Struktur unverändert
     var radius = 12.0
     var skinOnly = true
+    var shine = 0.0             // 0…100, Glanz reduzieren
+}
+extension SkinSettings {
+    /// Fehlende Werte aus älteren Rezepten bekommen die Vorgabe.
+    init(from decoder: Decoder) throws {
+        self.init()
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        opacity = try c.decodeIfPresent(Double.self, forKey: .opacity) ?? opacity
+        smooth = try c.decodeIfPresent(Double.self, forKey: .smooth) ?? smooth
+        texture = try c.decodeIfPresent(Double.self, forKey: .texture) ?? texture
+        radius = try c.decodeIfPresent(Double.self, forKey: .radius) ?? radius
+        skinOnly = try c.decodeIfPresent(Bool.self, forKey: .skinOnly) ?? skinOnly
+        shine = try c.decodeIfPresent(Double.self, forKey: .shine) ?? shine
+    }
 }
 
 enum Tool: Codable, Equatable {

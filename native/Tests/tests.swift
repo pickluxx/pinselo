@@ -165,8 +165,42 @@ func tiling() throws {
     }
 }
 
+func glossTest() throws {
+    print("Glanz")
+    let places = [(x: 500.0, y: 270.0, r: 70.0, a: 0.6), (x: 500.0, y: 505.0, r: 28.0, a: 0.6), (x: 350.0, y: 545.0, r: 45.0, a: 0.5), (x: 650.0, y: 545.0, r: 45.0, a: 0.5)]
+    func mean(_ i: PixelImage, _ x: Double, _ y: Double, _ r: Double) -> [Double] {
+        let k = Double(i.width) / 1000; var s = [0.0, 0, 0], n = 0.0
+        for yy in Int((y - r) * k)..<Int((y + r) * k) { for xx in Int((x - r) * k)..<Int((x + r) * k) { for c in 0..<3 { s[c] += Double(i.at(xx, yy)[c]) / 65535 }; n += 1 } }
+        return s.map { $0 / n } }
+    for size in [1000, 3000] {
+        let matt = portrait(size, spots: []), shiny = portrait(size, spots: [], shine: places), k = Double(size) / 1000
+        let a = try Analysis(shiny, work: Work()), m = a.portraitMask(within: nil)
+        var s = SkinSettings(); s.opacity = 0; s.shine = 100; s.radius = 4.5 * k
+        let im = shiny.copy(), t = Date(); try Engine.apply(Step(tool: .skin(s), mask: m), to: im, work: Work()); let time = Date().timeIntervalSince(t)
+        if size == 1000 { try shiny.save(shots.appendingPathComponent("glanz_vorher.png"), type: .png); try im.save(shots.appendingPathComponent("glanz_nachher.png"), type: .png) }
+        for p in places {
+            let was = mean(shiny, p.x, p.y, p.r * 0.35), now = mean(im, p.x, p.y, p.r * 0.35), goal = mean(matt, p.x, p.y, p.r * 0.35)
+            let l = { (v: [Double]) in 0.299 * v[0] + 0.587 * v[1] + 0.114 * v[2] }, left = (l(now) - l(goal)) / (l(was) - l(goal))
+            check(left < 0.6 && left > -0.25, String(format: "%d px, Stelle %.0f/%.0f: Glanz %.2f, danach %.2f, matt %.2f, Rest %.0f %%", size, p.x, p.y, l(was), l(now), l(goal), left * 100)) }
+        let rings = stride(from: 5.0, through: 75, by: 10).map { r -> Double in      // Helligkeit auf der Stirn von innen nach außen
+            var v = 0.0, n = 0.0
+            for w in stride(from: 0.0, to: 6.28, by: 0.02) { let p = im.at(Int((500 + cos(w) * r) * k), Int((270 + sin(w) * r) * k)); v += Double(p[1]) / 65535; n += 1 }
+            return v / n }
+        check(zip(rings, rings.dropFirst()).allSatisfy { $0 > $1 - 0.012 }, "Keine Ringe: " + rings.map { String(format: "%.3f", $0) }.joined(separator: " "))
+        // Matte Haut darf sich kaum ändern, Augen und Hintergrund gar nicht.
+        let calm = matt.copy(); try Engine.apply(Step(tool: .skin(s), mask: m), to: calm, work: Work()); var sum = 0.0, n = 0.0
+        for y in stride(from: 0, to: size, by: 3) { for x in stride(from: 0, to: size, by: 3) where m.row(y)[x] > 200 { for c in 0..<3 { sum += abs(Double(calm.at(x, y)[c]) - Double(matt.at(x, y)[c])) / 65535; n += 1 } } }
+        check(sum / n < 0.006, String(format: "Matte Haut bleibt (mittlere Änderung %.4f), %.1f s", sum / n, time))
+        check(mean(im, 405, 430, 15) == mean(shiny, 405, 430, 15) && mean(im, 60, 60, 40) == mean(shiny, 60, 60, 40), "Augen und Hintergrund bitgenau")
+        let onShiny = a.skinSettings()?.shine ?? -1, onMatt = try Analysis(matt, work: Work()).skinSettings()?.shine ?? 99
+        check(onShiny >= 20 && onMatt == 0, "Automatik erkennt Glanz: glänzend \(onShiny), matt \(onMatt)")
+    }
+    let old = try JSONDecoder().decode(SkinSettings.self, from: Data(#"{"opacity":40,"smooth":30,"texture":80,"radius":9,"skinOnly":true}"#.utf8))
+    check(old.shine == 0 && old.opacity == 40, "Alte Rezepte ohne Glanz lesbar")
+}
+
 /// Gezeichnetes Porträt mit Flecken an bekannten Stellen.
-func portrait(_ size: Int, spots: [(x: Double, y: Double, r: Double)]) -> PixelImage {
+func portrait(_ size: Int, spots: [(x: Double, y: Double, r: Double)], shine: [(x: Double, y: Double, r: Double, a: Double)] = []) -> PixelImage {
     let n = Double(size), space = CGColorSpace(name: CGColorSpace.sRGB)!
     let ctx = CGContext(data: nil, width: size, height: size, bitsPerComponent: 8, bytesPerRow: size * 4, space: space, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
     ctx.translateBy(x: 0, y: n); ctx.scaleBy(x: n / 1000, y: -n / 1000)
@@ -190,6 +224,9 @@ func portrait(_ size: Int, spots: [(x: Double, y: Double, r: Double)]) -> PixelI
     shade(462, 500, 45, 0.22); shade(538, 500, 45, 0.22); shade(500, 500, 30, 0.25, true); shade(500, 575, 60, 0.28)
     oval(480, 572, 20, 11, rgb(0.30, 0.16, 0.13)); oval(520, 572, 20, 11, rgb(0.30, 0.16, 0.13))
     oval(500, 655, 150, 48, rgb(0.72, 0.36, 0.34)); ctx.setStrokeColor(rgb(0.35, 0.14, 0.13)); ctx.setLineWidth(4); ctx.move(to: CGPoint(x: 428, y: 653)); ctx.addQuadCurve(to: CGPoint(x: 572, y: 653), control: CGPoint(x: 500, y: 664)); ctx.strokePath()
+    for s in shine {
+        let g = CGGradient(colorsSpace: space, colors: [CGColor(srgbRed: 1, green: 0.98, blue: 0.95, alpha: s.a), CGColor(srgbRed: 1, green: 0.98, blue: 0.95, alpha: s.a * 0.6), CGColor(srgbRed: 1, green: 0.98, blue: 0.95, alpha: 0)] as CFArray, locations: [0, 0.4, 1])!
+        ctx.drawRadialGradient(g, startCenter: CGPoint(x: s.x, y: s.y), startRadius: 0, endCenter: CGPoint(x: s.x, y: s.y), endRadius: s.r, options: []) }
     for (i, s) in spots.enumerated() {                                                   // abwechselnd rot und braun
         let c: [Double] = i % 2 == 0 ? [0.70, 0.36, 0.31] : [0.42, 0.27, 0.20]
         let g = CGGradient(colorsSpace: space, colors: [CGColor(srgbRed: c[0], green: c[1], blue: c[2], alpha: 0.9), CGColor(srgbRed: c[0], green: c[1], blue: c[2], alpha: 0.75), CGColor(srgbRed: c[0], green: c[1], blue: c[2], alpha: 0)] as CFArray, locations: [0, 0.6, 1])!
@@ -298,6 +335,7 @@ func auto() throws {
     model.replaceMask(nil, undoable: false)
     model.autoRemove(markOnly: false); wait(); model.skinTool = true; model.autoSkin(); wait()
     let done = model.editor!.current.copy(), kept = model.skin
+    model.finishLive()
     c.mouseDown(with: mouse(.leftMouseDown, p)); c.mouseUp(with: mouse(.leftMouseUp, p))
     model.reset(); check(model.stepCount == 0 && !model.hasMask && same(model.editor!.current, model.editor!.original), "Zurück zum Original")
     check(!model.canApply && !model.canReset && model.confirmDiscard(), "Nichts mehr zu sichern oder zu verwerfen")
@@ -310,6 +348,45 @@ func auto() throws {
     var expect = SkinSettings(); if case .skin(let s) = model.editor!.steps[0].tool { expect = s }
     check(model.stepCount == 1 && expect.opacity == 30, "Vorschau endet beim letzten Reglerwert")
     model.skin.opacity = 60; model.undo(); wait(); check(model.stepCount == 0, "Rückgängig während der Vorschau")
+
+    print("Korrekturpinsel")
+    let q = CGPoint(x: 350, y: 560)                 // Wange im Testgesicht
+    func at(_ i: CGPoint) -> CGPoint { let o = c.toImage(.zero), u = c.toImage(CGPoint(x: 100, y: 100)), f = 100 / (u.x - o.x); return c.convert(CGPoint(x: (i.x - o.x) * f, y: (i.y - o.y) * f), to: nil) }
+    func tap(_ i: CGPoint) { c.mouseDown(with: mouse(.leftMouseDown, at(i))); c.mouseUp(with: mouse(.leftMouseUp, at(i))) }
+    func key(_ s: String) { c.keyDown(with: NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: s, charactersIgnoringModifiers: s, isARepeat: false, keyCode: 0)!) }
+    func differs(_ a: PixelImage, _ b: PixelImage, _ p: CGPoint, _ r: Int) -> Int { var n = 0; for y in Int(p.y) - r...Int(p.y) + r { for x in Int(p.x) - r...Int(p.x) + r where (0..<3).contains(where: { a.at(x, y)[$0] != b.at(x, y)[$0] }) { n += 1 } }; return n }
+    model.open(face); wait(); model.skinTool = true; model.autoSkin(); wait()
+    model.brush.radius = 40; model.brush.softness = 0
+    let ed = model.editor!, full = ed.current.copy(), cheek = differs(full, ed.original, q, 20)
+    tap(q); wait()
+    check(cheek > 1000 && differs(ed.current, ed.original, q, 20) == 0 && model.stepCount == 1 && model.isLive, "Zurücknehmen stellt das Original her (\(cheek) Pixel)")
+    check(differs(ed.current, full, CGPoint(x: 640, y: 560), 30) == 0, "Rest der Retusche unverändert"); shot("korrektur.png")
+    model.undo(); wait(); check(same(ed.current, full) && model.stepCount == 1, "Strich rückgängig")
+    model.redo(); wait(); check(differs(ed.current, ed.original, q, 20) == 0, "Strich wiederholt")
+    model.correctionAdds = true; tap(q); wait(); check(differs(ed.current, full, q, 20) == 0, "Auftragen bringt die Retusche zurück")
+    key("e"); check(!model.correctionAdds, "Taste E: Zurücknehmen"); tap(q); model.skin.opacity = 70; wait()
+    check(differs(ed.current, ed.original, q, 20) == 0 && model.stepCount == 1, "Korrektur übersteht Regleränderung")
+    tap(CGPoint(x: 640, y: 560)); tap(CGPoint(x: 500, y: 760)); wait()
+    check(differs(ed.current, ed.original, CGPoint(x: 640, y: 560), 20) == 0 && differs(ed.current, ed.original, CGPoint(x: 500, y: 760), 15) == 0, "Schnelle Striche nacheinander")
+    model.skin.opacity = 40; pump(0.01); model.skinTool = false; wait()
+    check(!model.isLive, "Werkzeugwechsel während der Vorschau"); model.skinTool = true; check(model.isLive && model.skin.opacity == 40, "Zurück im Porträt geht es weiter")
+    model.finishLive(); check(!model.isLive, "Neue Retusche beginnen"); tap(q); check(model.hasMask, "Pinsel markiert wieder"); model.replaceMask(nil, undoable: false)
+
+    print("Reparaturpinsel")
+    model.open(face); wait(); key("j"); check(model.healing && !model.skinTool, "Taste J")
+    let e4 = model.editor!, dots = [CGPoint(x: 340, y: 540), CGPoint(x: 655, y: 545), CGPoint(x: 560, y: 310)]
+    model.brush.radius = 16
+    tap(dots[0]); pump(0.05); check(model.canPaint, "Weitermalen während der Reparatur"); tap(dots[1]); tap(dots[2])
+    let until = Date().addingTimeInterval(60); while (model.busy != nil || model.hasMask) && Date() < until { pump(0.05) }
+    check(!model.hasMask && model.errorText == nil && dots.allSatisfy { d in Double(e4.current.at(Int(d.x), Int(d.y))[1]) > Double(e4.original.at(Int(d.x), Int(d.y))[1]) * 1.15 }, "Drei Flecken repariert, \(model.stepCount) Schritte"); shot("reparatur.png")
+    while model.canUndo { model.undo(); wait() }; check(same(e4.current, e4.original), "Reparatur rückgängig")
+    key("b"); check(!model.healing, "Taste B: Malen")
+
+    print("Zoom per Tastatur")
+    c.fit(animated: false); pump(); let z0 = model.zoomPercent
+    model.onZoom?(1.4); model.onZoom?(1.4); pump(1.5); check(abs(model.zoomPercent / z0 - 1.96) < 0.01, String(format: "Zweimal schnell vergrößert (%.3f)", model.zoomPercent / z0))
+    model.onZoom?(1 / 1.4); pump(1.5); check(abs(model.zoomPercent / z0 - 1.4) < 0.01, String(format: "Verkleinert (%.3f)", model.zoomPercent / z0))
+    for _ in 0..<4 { model.onZoom?(1 / 1.4) }; pump(1.5); check(abs(model.zoomPercent / z0 - 1) < 0.01, "Endet beim Einpassen")
 
     print("Bewegung")
     var spring = Spring(0); spring.target = 100; var top = 0.0, time = 0.0
@@ -355,7 +432,7 @@ func auto() throws {
     @MainActor static func main() {
         try? FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: tmp) }
-        do { if ProcessInfo.processInfo.environment["LAIR_ONLY_AUTO"] == nil { try core(); try smoothImages(); try tiling(); try ui() }; try auto() } catch { print("  FAIL Ausnahme:", error); failures += 1 }
+        do { if ProcessInfo.processInfo.environment["LAIR_ONLY_AUTO"] == nil { try core(); try smoothImages(); try tiling(); try glossTest(); try ui() }; try auto() } catch { print("  FAIL Ausnahme:", error); failures += 1 }
         print(failures == 0 ? "\nALLE TESTS OK" : "\n\(failures) FEHLER")
         try? FileManager.default.removeItem(at: tmp); exit(failures == 0 ? 0 : 1)
     }

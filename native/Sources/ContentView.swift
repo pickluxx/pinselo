@@ -56,6 +56,7 @@ struct ContentView: View {
         .alert(L(.failed), isPresented: Binding(get: { model.errorText != nil }, set: { if !$0 { model.errorText = nil } })) {
             Button("OK") {}
         } message: { Text(model.errorText ?? "") }
+        .sheet(isPresented: $model.showShortcuts) { Shortcuts { model.showShortcuts = false } }
         .frame(minWidth: 960, minHeight: 640)
     }
 
@@ -133,7 +134,12 @@ struct ContentView: View {
             hint(model.hasMask ? .spotsInMask : .spotsHint)
         }
         card(.byHand, "paintbrush.pointed") {
-            brush
+            Tiles(selection: Binding(get: { model.brush.erasing ? 1 : model.healing ? 2 : 0 }, set: { model.brush.erasing = $0 == 1; model.healing = $0 == 2 }),
+                  large: false, items: [(0, L(.paint), "paintbrush"), (1, L(.erase), "eraser"), (2, L(.heal), "cross.case")])
+                .accessibilityLabel(L(.brushKind))
+            if model.healing && !model.brush.erasing { hint(.healHint) }
+            brushSettings
+            maskButtons
             DisclosureGroup(L(.more)) {
                 Setting(L(.margin), value: $model.grow, in: 1...40, unit: .pixels).padding(.top, 8)
             }
@@ -149,6 +155,7 @@ struct ContentView: View {
         card(.look, "slider.horizontal.3") {
             Setting(L(.opacity), value: $model.skin.opacity, in: 0...100, unit: .percent)
             Setting(L(.smoothing), value: $model.skin.smooth, in: 0...100, unit: .none)
+            Setting(L(.shine), value: $model.skin.shine, in: 0...100, unit: .percent)
             DisclosureGroup(L(.more)) {
                 VStack(alignment: .leading, spacing: 12) {
                     Setting(L(.texture), value: $model.skin.texture, in: 0...150, unit: .percent)
@@ -157,18 +164,31 @@ struct ContentView: View {
                 }.padding(.top, 8)
             }
         }
-        card(.onlyHere, "paintbrush.pointed") {
-            brush
-            hint(.skinAreaHint)
-            Button(L(.retouch)) { model.runTool() }.buttonStyle(ActionStyle(prominent: false)).disabled(model.isLive)
+        if model.isLive {
+            card(.correction, "paintbrush.pointed") {
+                Tiles(selection: $model.correctionAdds, large: false, items: [(false, L(.takeAway), "minus.circle"), (true, L(.addEffect), "plus.circle")])
+                    .accessibilityLabel(L(.brushKind))
+                hint(.correctionHint)
+                brushSettings
+                Button(L(.newRetouch)) { model.finishLive() }.buttonStyle(ActionStyle(prominent: false))
+            }
+        } else {
+            card(.onlyHere, "paintbrush.pointed") {
+                Tiles(selection: $model.brush.erasing, large: false, items: [(false, L(.paint), "paintbrush"), (true, L(.erase), "eraser")])
+                    .accessibilityLabel(L(.brushKind))
+                brushSettings
+                maskButtons
+                hint(.skinAreaHint)
+                Button(L(.retouch)) { model.runTool() }.buttonStyle(ActionStyle(prominent: false))
+            }
         }
     }
 
-    @ViewBuilder private var brush: some View {
-        Tiles(selection: $model.brush.erasing, large: false, items: [(false, L(.paint), "paintbrush"), (true, L(.erase), "eraser")])
-            .accessibilityLabel(L(.brushKind))
+    @ViewBuilder private var brushSettings: some View {
         Setting(L(.size), value: $model.brush.radius, in: 1...model.maxBrush, unit: .pixels)
         Setting(L(.softness), value: Binding(get: { model.brush.softness * 100 }, set: { model.brush.softness = $0 / 100 }), in: 0...100, unit: .percent)
+    }
+    private var maskButtons: some View {
         HStack {
             Button(L(.clearMask)) { model.replaceMask(nil) }.disabled(!model.hasMask)
             Button(L(.invert)) { model.replaceMask { 255 - $0 } }
@@ -203,7 +223,7 @@ struct ContentView: View {
                 status(busy)
                 Spacer(minLength: 0)
                 Button(L(.stop)) { model.cancelWork() }.fixedSize()
-            } else if model.hasMask {
+            } else if model.hasMask && !model.quiet {
                 Circle().fill(Color(red: Double(Mask.tint.0) / 255, green: Double(Mask.tint.1) / 255, blue: Double(Mask.tint.2) / 255)).frame(width: 9, height: 9)
                 status(model.notice ?? L(.areaMarked))
                 Spacer(minLength: 0)
@@ -268,7 +288,7 @@ struct Tiles<Value: Hashable>: View {
                             VStack(spacing: 5) { Image(systemName: symbol).font(.title2).foregroundStyle(on ? Color.accentColor : Color.primary); Text(title).font(.callout.weight(on ? .semibold : .regular)) }
                                 .padding(.vertical, 9)
                         } else {
-                            HStack(spacing: 6) { Image(systemName: symbol).foregroundStyle(on ? Color.accentColor : Color.primary); Text(title).fontWeight(on ? .semibold : .regular) }.padding(.vertical, 6)
+                            HStack(spacing: 5) { if items.count < 3 { Image(systemName: symbol).foregroundStyle(on ? Color.accentColor : Color.primary) }; Text(title).fontWeight(on ? .semibold : .regular) }.padding(.vertical, 6)
                         }
                     }
                     .lineLimit(1).minimumScaleFactor(0.8)
@@ -285,5 +305,41 @@ struct Tiles<Value: Hashable>: View {
         .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .animation(Motion.spring, value: selection)
         .accessibilityElement(children: .contain)
+    }
+}
+
+/// Übersicht aller Tastaturkurzbefehle.
+struct Shortcuts: View {
+    let close: () -> Void
+    private var groups: [(T, [(String, T)])] {
+        [(.viewMenu, [("⌘ +", .zoomIn), ("⌘ −", .zoomOut), ("⌘ 0", .fit), ("⌘ 1", .actualSize), ("Y", .cycleView), (L(.spaceKey), .dragToMove)]),
+         (.brush, [("B", .paint), ("E", .erase), ("J", .heal), ("X", .toggleErase), (",   .", .brushSize), ("⇧ ,   ⇧ .", .brushSoft)]),
+         (.toolMenu, [("⇧ ⌘ E", .removeTool), ("⇧ ⌘ H", .skinTool), ("⇧ ⌘ A", .runAutomatic), ("⌘ ↩", .runTool), ("⌘ D", .clearMask), ("⇧ ⌘ I", .invert), ("esc", .stopWork)]),
+         (.edit, [("⌘ Z", .undo), ("⇧ ⌘ Z", .redo), ("⌘ R", .reset), ("⌘ O", .openImage), ("⌘ S", .saveAs)])]
+    }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            Text(L(.shortcuts)).font(.title2.weight(.semibold)).tracking(-0.3)
+            HStack(alignment: .top, spacing: 32) {
+                ForEach(0..<2, id: \.self) { column in
+                    VStack(alignment: .leading, spacing: 18) {
+                        ForEach([column, column + 2], id: \.self) { g in
+                            VStack(alignment: .leading, spacing: 7) {
+                                Text(L(groups[g].0)).font(.headline)
+                                ForEach(groups[g].1, id: \.0) { keys, name in
+                                    HStack(spacing: 12) {
+                                        Text(keys).font(.callout.weight(.medium).monospacedDigit()).padding(.horizontal, 8).padding(.vertical, 3)
+                                            .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                                            .frame(width: 92, alignment: .leading)
+                                        Text(L(name)).foregroundStyle(.secondary)
+                                    }
+                                }
+                            }
+                        }
+                    }.frame(width: 330, alignment: .topLeading)
+                }
+            }
+            HStack { Spacer(); Button("OK", action: close).keyboardShortcut(.defaultAction) }
+        }.padding(24)
     }
 }

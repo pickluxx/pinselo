@@ -97,6 +97,15 @@ extension T {
     static let skinAreaHint = T("Ohne Maske wirkt die Retusche auf das ganze Bild.", "Without a mask, the retouch affects the whole image.", "Sans masque, la retouche agit sur toute l’image.", "Sin máscara, el retoque afecta a toda la imagen.", "Senza maschera il ritocco agisce su tutta l’immagine.", "Zonder masker werkt de retouche op het hele beeld.")
     static let retouch = T("Retuschieren", "Retouch", "Retoucher", "Retocar", "Ritocca", "Retoucheren")
 
+    static let shine = T("Glanz reduzieren", "Reduce Shine", "Réduire la brillance", "Reducir brillo", "Riduci lucidità", "Glans verminderen")
+    static let heal = T("Reparieren", "Heal", "Réparer", "Reparar", "Ripara", "Herstellen")
+    static let healHint = T("Über einen Fleck malen. Beim Loslassen wird er sofort ausgebessert.", "Paint over a spot. It is fixed as soon as you let go.", "Peignez sur un défaut. Il est corrigé dès que vous relâchez.", "Pinta sobre una mancha. Se corrige en cuanto sueltas.", "Dipingi su un difetto. Viene corretto appena rilasci.", "Schilder over een vlekje. Het wordt hersteld zodra je loslaat.")
+    static let correction = T("Korrekturpinsel", "Correction Brush", "Pinceau de correction", "Pincel de corrección", "Pennello di correzione", "Correctiepenseel")
+    static let takeAway = T("Zurücknehmen", "Reduce", "Atténuer", "Atenuar", "Attenua", "Afzwakken")
+    static let addEffect = T("Auftragen", "Apply", "Appliquer", "Aplicar", "Applica", "Aanbrengen")
+    static let correctionHint = T("Über die Retusche malen, um sie dort zurückzunehmen oder wieder aufzutragen. Alt wechselt.", "Paint over the retouch to reduce it or apply it again there. Option switches.", "Peignez sur la retouche pour l’atténuer ou l’appliquer à nouveau. Option alterne.", "Pinta sobre el retoque para atenuarlo o aplicarlo de nuevo. Opción alterna.", "Dipingi sul ritocco per attenuarlo o applicarlo di nuovo. Opzione alterna.", "Schilder over de retouche om die af te zwakken of opnieuw aan te brengen. Option wisselt.")
+    static let newRetouch = T("Neue Retusche beginnen", "Start New Retouch", "Nouvelle retouche", "Nuevo retoque", "Nuovo ritocco", "Nieuwe retouche")
+
     // Leiste
     static let undo = T("Rückgängig", "Undo", "Annuler", "Deshacer", "Annulla", "Herstel")
     static let redo = T("Wiederholen", "Redo", "Rétablir", "Rehacer", "Ripristina", "Opnieuw")
@@ -153,6 +162,22 @@ extension T {
     static let edit = T("Bearbeiten", "Edit", "Édition", "Edición", "Modifica", "Wijzig")
     static let viewMenu = T("Darstellung", "View", "Présentation", "Visualización", "Vista", "Weergave")
     static let close = T("Schließen", "Close", "Fermer", "Cerrar", "Chiudi", "Sluit")
+
+    static let toolMenu = T("Werkzeug", "Tools", "Outils", "Herramientas", "Strumenti", "Gereedschap")
+    static let help = T("Hilfe", "Help", "Aide", "Ayuda", "Aiuto", "Help")
+    static let zoomIn = T("Vergrößern", "Zoom In", "Agrandir", "Ampliar", "Ingrandisci", "Zoom in")
+    static let zoomOut = T("Verkleinern", "Zoom Out", "Réduire", "Reducir", "Riduci", "Zoom uit")
+    static let runAutomatic = T("Automatik ausführen", "Run Automatic", "Lancer l’automatique", "Ejecutar automático", "Esegui automatico", "Automatisch uitvoeren")
+    static let runTool = T("Werkzeug ausführen", "Run Tool", "Lancer l’outil", "Ejecutar herramienta", "Esegui strumento", "Gereedschap uitvoeren")
+    static let shortcuts = T("Tastaturkurzbefehle", "Keyboard Shortcuts", "Raccourcis clavier", "Atajos de teclado", "Abbreviazioni da tastiera", "Toetscombinaties")
+    static let brush = T("Pinsel", "Brush", "Pinceau", "Pincel", "Pennello", "Penseel")
+    static let brushSize = T("Kleiner, größer", "Smaller, larger", "Plus petit, plus grand", "Más pequeño, más grande", "Più piccolo, più grande", "Kleiner, groter")
+    static let brushSoft = T("Härter, weicher", "Harder, softer", "Plus dur, plus doux", "Más duro, más suave", "Più duro, più morbido", "Harder, zachter")
+    static let toggleErase = T("Malen und Radieren wechseln", "Switch paint and erase", "Peindre ou gommer", "Pintar o borrar", "Dipingi o cancella", "Schilderen of gummen")
+    static let cycleView = T("Nachher, Geteilt, Vorher", "After, split, before", "Après, partagé, avant", "Después, dividido, antes", "Dopo, diviso, prima", "Na, gesplitst, voor")
+    static let spaceKey = T("Leertaste", "Space", "Espace", "Espacio", "Spazio", "Spatie")
+    static let dragToMove = T("Halten und ziehen: verschieben", "Hold and drag: pan", "Maintenir et glisser : déplacer", "Mantener y arrastrar: desplazar", "Tieni e trascina: sposta", "Ingedrukt slepen: verschuiven")
+    static let stopWork = T("Berechnung stoppen", "Stop processing", "Arrêter le calcul", "Detener el cálculo", "Interrompi il calcolo", "Berekening stoppen")
 
     // Fehler
     static let noModel = T("Das KI-Modell fehlt in der App. Bitte die App neu installieren.", "The AI model is missing from the app. Please reinstall the app.", "Le modèle d’IA est absent de l’app. Veuillez réinstaller l’app.", "Falta el modelo de IA en la app. Vuelve a instalar la app.", "Nell’app manca il modello di IA. Reinstalla l’app.", "Het AI-model ontbreekt in de app. Installeer de app opnieuw.")

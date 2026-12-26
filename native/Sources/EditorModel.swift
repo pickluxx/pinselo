@@ -12,7 +12,10 @@ final class EditorModel: ObservableObject {
     @Published private(set) var quiet = false       // Live-Vorschau der Regler: sperrt die Bedienung nicht
     @Published private(set) var hasMask = false
     @Published private(set) var stepCount = 0
-    @Published var skinTool = false { didSet { live = nil } }
+    @Published var skinTool = false { didSet { live = nil; adoptLive() } }
+    @Published var healing = false                  // Reparaturpinsel: beim Loslassen sofort ausbessern
+    @Published var correctionAdds = false           // Korrekturpinsel: hinzufügen statt zurücknehmen
+    @Published var showShortcuts = false
     @Published var viewMode = ViewMode.after { didSet { onViewMode?() } }
     @Published var brush = Brush() { didSet { onBrushChange?() } }
     @Published var grow = 5.0
@@ -29,7 +32,12 @@ final class EditorModel: ObservableObject {
     private(set) var renderer: Renderer?
     private(set) var unsaved = false
     private var maskHistory: [(Region, [UInt8])] = []
-    private var live: Step?                         // Porträt-Schritt, der den Reglern folgt
+    /// Porträt-Schritt, der den Reglern und dem Korrekturpinsel folgt.
+    @Published private var live: Step? { didSet { if live == nil { liveMask = nil; corrections = []; undoneCorrections = [] } } }
+    private var liveMask: Mask?                     // korrigierte Maske, noch nicht unbedingt eingerechnet
+    private var maskRevision = 0, appliedRevision = 0
+    private var corrections: [(Region, [UInt8])] = [], undoneCorrections: [(Region, [UInt8])] = []
+    private var finished = -1                       // Schrittzahl, bei der „Neue Retusche“ gewählt wurde
     private var work: Work?
     private var afterWork: (() -> Void)?
     /// Maske und Regler vor dem Zurücksetzen, damit „Rückgängig“ auch sie zurückholt.
@@ -41,12 +49,15 @@ final class EditorModel: ObservableObject {
     var onBrushChange: (() -> Void)?
     var onFit: (() -> Void)?
     var onActualSize: (() -> Void)?
+    var onZoom: ((Double) -> Void)?
     var onFinish: ((Int32) -> Void)?                // nur beim Start aus Photoshop
 
     var fromPhotoshop: Bool { session != nil }
     var ready: Bool { busy == nil || quiet }
     var canUndo: Bool { ready && (!maskHistory.isEmpty || editor?.canUndo == true) }
-    var canRedo: Bool { ready && editor?.canRedo == true }
+    var canRedo: Bool { ready && (!undoneCorrections.isEmpty || editor?.canRedo == true) }
+    /// Der Pinsel ist nur gesperrt, solange eine Berechnung das ganze Bild betrifft.
+    var canPaint: Bool { editor != nil && (busy == nil || quiet && (isLive || healing && !skinTool)) }
     var canReset: Bool { ready && editor != nil && (stepCount > 0 || hasMask || controlsChanged) }
     var canApply: Bool { ready && editor != nil && (stepCount > 0 || hasMask || session?.steps.isEmpty == false) }
     var isLive: Bool { live != nil }
@@ -95,7 +106,7 @@ final class EditorModel: ObservableObject {
         editor = new
         mask = selection?.copy() ?? Mask(width: image.width, height: image.height)
         renderer = Renderer(before: before, after: after, mask: mask, selection: selection, colorSpace: image.colorSpace)
-        maskHistory = []; live = nil; unsaved = false; beforeReset = nil
+        maskHistory = []; live = nil; unsaved = false; beforeReset = nil; finished = -1
         hasMask = selection != nil
         stepCount = 0
         restoreControls()
@@ -150,7 +161,13 @@ final class EditorModel: ObservableObject {
 
     // MARK: Maske
 
-    func strokeEnded(_ region: Region, before: [UInt8]) {
+    func strokeEnded(_ region: Region, before: [UInt8], erase: Bool) {
+        if isLive { return correct(region, add: erase != correctionAdds) }
+        if healing, !skinTool, !erase {
+            hasMask = true
+            redraw()
+            return heal()
+        }
         notice = nil
         beforeReset = nil
         maskHistory.append((region, before))
@@ -171,27 +188,107 @@ final class EditorModel: ObservableObject {
         maskChanged()
     }
 
+    // MARK: Korrekturpinsel
+
+    /// Wirkung der letzten Porträt-Retusche unter dem Pinselstrich zurücknehmen oder wieder auftragen.
+    private func correct(_ region: Region, add: Bool) {
+        guard let step = live else { return }
+        let old = liveMask ?? step.mask ?? Mask(width: mask.width, height: mask.height, fill: 255), new = old.copy()
+        corrections.append((region, old.extract(region)))
+        if corrections.count > 50 { corrections.removeFirst() }
+        undoneCorrections = []
+        for y in region.y0..<region.y1 {
+            let stroke = mask.row(y), m = new.row(y)
+            for x in region.x0..<region.x1 {
+                m[x] = add ? max(m[x], stroke[x]) : UInt8(Int(m[x]) * (255 - Int(stroke[x])) / 255)
+                stroke[x] = 0
+            }
+        }
+        notice = nil
+        useLiveMask(new)
+    }
+    private func useLiveMask(_ new: Mask) {
+        liveMask = new
+        maskRevision += 1
+        redraw()
+        skinAdjusted()
+    }
+    private func swapCorrection(back: Bool) -> Bool {
+        guard live != nil, let current = liveMask, let (region, pixels) = back ? corrections.popLast() : undoneCorrections.popLast() else { return false }
+        let new = current.copy(), entry = (region, current.extract(region))
+        if back { undoneCorrections.append(entry) } else { corrections.append(entry) }
+        new.insert(pixels, at: region)
+        useLiveMask(new)
+        return true
+    }
+
+    /// Letzte Retusche abschließen, der Pinsel markiert wieder neue Stellen.
+    func finishLive() { finished = stepCount; live = nil }
+
+    /// Ist der letzte Schritt eine Porträt-Retusche, lassen sich Regler und Korrekturpinsel wieder darauf anwenden.
+    private func adoptLive() {
+        guard busy == nil, skinTool, live == nil, !hasMask, finished != stepCount, let step = editor?.steps.last, case .skin(let settings) = step.tool else { return }
+        skin = settings
+        live = step
+        appliedRevision = maskRevision
+    }
+
+    // MARK: Reparaturpinsel
+
+    /// Markiertes sofort ausbessern. Während der Rechnung darf weitergemalt werden, das kommt danach dran.
+    private func heal() {
+        guard busy == nil, let editor, mask.bounds() != nil else { return }
+        let part = mask.copy()
+        maskHistory = []
+        run(L(.filling), quiet: true, { [grow] in try editor.apply(Step(tool: .remove(grow: grow), mask: part), work: $0) }) { [weak self] region in
+            guard let self else { return }
+            self.unsaved = true
+            for i in 0..<part.count where part.data[i] > 0 { self.mask.data[i] = 0 }
+            if let region { self.show(region) }
+            self.maskChanged()
+            if self.afterWork == nil, self.healing, !self.skinTool { self.heal() }
+        }
+    }
+
     // MARK: Schritte
 
     func runTool() {
         guard busy == nil, let editor, skinTool || hasMask else { return }
-        let step = Step(tool: skinTool ? .skin(skin) : .remove(grow: grow), mask: hasMask ? mask.copy() : nil)
-        run(skinTool ? L(.retouching) : L(.filling), { try editor.apply(step, work: $0) }) { [weak self] region in
+        let tool: Tool = skinTool ? .skin(skin) : .remove(grow: grow), painted = hasMask ? mask.copy() : nil, onSkin = skinTool
+        run(skinTool ? L(.retouching) : L(.filling), { work -> (Step, Region?) in
+            var step = Step(tool: tool, mask: painted), rest = work
+            if onSkin, painted == nil {             // Augen, Brauen, Lippen und Zähne schützen
+                let analysis = try Analysis(editor.current, work: work.part(0, 0.5))
+                if !analysis.faces.isEmpty { step = Step(tool: tool, mask: analysis.portraitMask(within: nil)) }
+                rest = work.part(0.5, 1)
+            }
+            return (step, try editor.apply(step, work: rest))
+        }) { [weak self] step, region in
             guard let self else { return }
             self.unsaved = true
             self.replaceMask(nil, undoable: false)
-            if case .skin = step.tool { self.live = step }
+            if case .skin = step.tool, region != nil { self.startLive(step) }
             if let region { self.show(region) }
         }
     }
 
-    /// Regler nach der Porträt-Retusche bewegt: denselben Schritt neu rechnen.
+    private func startLive(_ step: Step) {
+        live = nil                                  // Korrekturen der vorigen Retusche vergessen
+        live = step
+        finished = -1
+        correctionAdds = false
+        appliedRevision = maskRevision
+    }
+
+    /// Regler oder Korrekturpinsel nach der Porträt-Retusche: denselben Schritt neu rechnen.
     func skinAdjusted() {
-        guard busy == nil, let editor, let old = live, old.tool != .skin(skin) else { return }
-        let step = Step(tool: .skin(skin), mask: old.mask)
+        guard busy == nil, let editor, let old = live, old.tool != .skin(skin) || appliedRevision != maskRevision else { return }
+        let step = Step(tool: .skin(skin), mask: liveMask ?? old.mask), revision = maskRevision
         run(L(.retouching), quiet: true, { try editor.replaceLast(with: step, work: $0) }) { [weak self] region in
             guard let self else { return }
-            self.live = step
+            // Während der Rechnung kann das Werkzeug gewechselt oder die Retusche abgeschlossen worden sein.
+            if self.live != nil { self.live = step } else { self.adoptLive() }
+            self.appliedRevision = revision
             self.unsaved = true
             if let region { self.show(region) }
             if self.afterWork == nil { self.skinAdjusted() }       // Regler inzwischen weiterbewegt
@@ -241,7 +338,7 @@ final class EditorModel: ObservableObject {
             if case .skin(let settings) = step.tool { self.skin = settings }
             self.unsaved = true
             self.replaceMask(nil, undoable: false)
-            self.live = step
+            self.startLive(step)
             self.show(region)
             self.notice = faces == 0 ? L(.noFace) : L(faces, .face1, .faceN)
         }
@@ -264,19 +361,26 @@ final class EditorModel: ObservableObject {
             mask.insert(before, at: region)
             maskChanged()
             undoReset()
+        } else if swapCorrection(back: true) {
+            return
         } else if let region = editor?.undo() {
             live = nil
             show(region)
             undoReset()
             unsaved = stepCount > 0 || fromPhotoshop
+            finished = -1
+            adoptLive()
         }
     }
 
     private func redoNow() {
+        if swapCorrection(back: false) { return }
         guard canRedo, let region = editor?.redo() else { return }
         notice = nil; live = nil; beforeReset = nil
         show(region)
         unsaved = stepCount > 0 || fromPhotoshop
+        finished = -1
+        adoptLive()
     }
 
     private func show(_ region: Region) {
@@ -319,6 +423,9 @@ final class EditorModel: ObservableObject {
     }
 
     func cancelWork() { work?.cancel() }
+
+    /// Automatik des gewählten Werkzeugs.
+    func runAutomatic() { if skinTool { autoSkin() } else { autoRemove(markOnly: false) } }
 
     // MARK: Fertig
 
