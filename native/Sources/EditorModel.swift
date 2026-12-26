@@ -205,12 +205,13 @@ final class EditorModel: ObservableObject {
         guard busy == nil, let editor else { return }
         let area = hasMask ? mask.copy() : session?.selection, level = sensitivity / 100, grow = max(3, grow)
         run(markOnly ? L(.searching) : L(.searchingAndRemoving), { work -> (Int, Mask?, Region?) in
-            let analysis = try Analysis(editor.current, work: work)
-            let spots = try analysis.spots(sensitivity: level, within: area, work: work)
+            let search = markOnly ? work : work.part(0, 0.3)
+            let analysis = try Analysis(editor.current, work: search)
+            let spots = try analysis.spots(sensitivity: level, within: area, work: search)
             guard !spots.isEmpty else { return (0, nil, nil) }
             let found = analysis.mask(for: spots)
             if markOnly { return (spots.count, found, nil) }
-            return (spots.count, nil, try editor.apply(Step(tool: .remove(grow: grow), mask: found), work: work))
+            return (spots.count, nil, try editor.apply(Step(tool: .remove(grow: grow), mask: found), work: work.part(0.3, 1)))
         }) { [weak self] (count, found, region) in
             guard let self else { return }
             if let found {
@@ -230,10 +231,10 @@ final class EditorModel: ObservableObject {
         guard busy == nil, live == nil, let editor else { return }
         let area = hasMask ? mask.copy() : session?.selection
         run(L(.detecting), { work -> (Step, Region?, Int)? in
-            let analysis = try Analysis(editor.current, work: work)
+            let analysis = try Analysis(editor.current, work: work.part(0, 0.5))
             guard let settings = analysis.skinSettings() else { return nil }
             let step = Step(tool: .skin(settings), mask: analysis.portraitMask(within: area))
-            return (step, try editor.apply(step, work: work), analysis.faces.count)
+            return (step, try editor.apply(step, work: work.part(0.5, 1)), analysis.faces.count)
         }) { [weak self] result in
             guard let self else { return }
             guard let (step, region, faces) = result, let region else { self.notice = L(.noSkin); return }

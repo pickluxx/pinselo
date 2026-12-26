@@ -87,9 +87,11 @@ func core() throws {
         return ((0..<p.count).reduce(0.0) { $0 + pow(Double(a.p[$1] - b.p[$1]), 2) } / Double(p.count)).squareRoot() }
     check(band(editor.current, 4, 20) / band(before, 4, 20) < 0.6, "Flecken geglättet")
     check(band(editor.current, nil, 1) / band(before, nil, 1) > 0.85, "Poren erhalten")
-    var wall = true
-    for y in 0..<h { for x in 0..<Int(Double(w) * 0.5) { for c in 0..<3 { wall = wall && editor.current.at(x, y)[c] == before.at(x, y)[c] } } }
-    check(wall, "Wand unberührt")
+    // Die frisch aufgefüllte Stelle zählt nicht: ihr Ziegelton darf in den Hautbereich fallen.
+    let filledArea = Engine.dilate(editor.steps[0].mask!, img.bounds, by: 12)
+    var touched = Region(x0: w, y0: h, x1: 0, y1: 0), count = 0
+    for y in 0..<h { for x in 0..<Int(Double(w) * 0.5) where (0..<3).contains(where: { editor.current.at(x, y)[$0] != before.at(x, y)[$0] }) && filledArea.row(y)[x] == 0 { count += 1; touched = Region(x0: min(touched.x0, x), y0: min(touched.y0, y), x1: max(touched.x1, x + 1), y1: max(touched.y1, y + 1)) } }
+    check(count == 0, "Wand unberührt \(count) Pixel \(touched)")
     let final = editor.current.copy()
     editor.undo(); editor.undo(); check(same(editor.current, img), "Rückgängig"); editor.redo(); editor.redo(); check(same(editor.current, final), "Wiederholen")
 
@@ -121,6 +123,46 @@ func core() throws {
     let t6 = Date(); try e4.apply(Step(tool: .skin(s), mask: nil)); print(String(format: "  Haut, 24 MP: %.1f s", Date().timeIntervalSince(t6)))
     let work = Work(); work.cancel(); let was = e4.current.copy()
     do { try e4.apply(Step(tool: .skin(s), mask: nil), work: work); check(false, "Abbruch") } catch { check(same(was, e4.current) && e4.steps.count == 3, "Abbruch hinterlässt nichts") }
+}
+
+/// Glatter Verlauf mit dunklen Punkten. Glatte Bilder brachten das 16-Bit-Modell in Beta 1 zum Scheitern.
+func smooth(_ w: Int, _ h: Int, dots: [(Int, Int)]) -> PixelImage {
+    let im = PixelImage(width: w, height: h, colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!)
+    for y in 0..<h { for x in 0..<w {
+        var f = 1.0; for d in dots { let q = hypot(Double(x - d.0), Double(y - d.1)) / 12; if q < 3 { f -= 0.3 * exp(-q * q) } }
+        for c in 0..<3 { im.at(x, y)[c] = UInt16(([0.78, 0.60, 0.50][c] + 0.1 * Double(x) / Double(w) - 0.08 * Double(y) / Double(h)) * f * 65535) }
+    } }
+    return im
+}
+func smoothImages() throws {
+    print("Glatte Bilder")
+    for (name, dots) in [("Mitte", [(1000, 700)]), ("Ecke oben links", [(12, 12)]), ("alle Ecken und Ränder", [(10, 10), (1990, 10), (10, 1390), (1990, 1390), (900, 8), (8, 700)])] {
+        let truth = smooth(2000, 1400, dots: []), im = smooth(2000, 1400, dots: dots), m = Mask(width: 2000, height: 1400)
+        for d in dots { Brush(radius: 34, softness: 0).dab(m, Double(d.0), Double(d.1), erase: false) }
+        try Engine.remove(m, grow: 4, from: im, work: Work())
+        if name == "Mitte" { try im.save(shots.appendingPathComponent("glatt_mitte.png"), type: .png) }
+        var worst = 0.0, sum = 0.0, n = 0.0
+        for y in 0..<1400 { for x in 0..<2000 where m.row(y)[x] > 0 { for c in 0..<3 { let e = abs(Double(im.at(x, y)[c]) - Double(truth.at(x, y)[c])) / 65535; worst = max(worst, e); sum += e; n += 1 } } }
+        check(sum / n < 0.005 && worst < 0.025, String(format: "%@: Abweichung im Mittel %.4f, höchstens %.3f", name, sum / n, worst))
+    }
+}
+
+func tiling() throws {
+    print("Vier Stellen je Durchlauf")
+    for (name, truth) in [("Mauer", scene(1500, 1000, ball: nil)), ("Haut", portrait(2000, spots: []))] {
+        let m = Mask(width: truth.width, height: truth.height)
+        let points = name == "Mauer" ? [(150, 150), (650, 200), (250, 800), (700, 820), (150, 480), (680, 520)] : [(700, 1100), (1300, 1100), (1000, 560), (1000, 1480), (740, 800), (1280, 760), (620, 1300), (930, 1750)]
+        for d in points { Brush(radius: 20, softness: 0).dab(m, Double(d.0), Double(d.1), erase: false) }
+        var dev: [Double] = []
+        for tiled in [false, true] {
+            Engine.tileSmallSpots = tiled; let im = truth.copy(), t = Date(); try Engine.remove(m, grow: 4, from: im, work: Work())
+            var sum = 0.0, n = 0.0
+            for i in 0..<m.count where m.data[i] > 0 { for c in 0..<3 { sum += abs(Double(im.data[i * 3 + c]) - Double(truth.data[i * 3 + c])) / 65535; n += 1 } }
+            dev.append(sum / n); print(String(format: "  %@ %@: Abweichung %.4f, %.1f s", name, tiled ? "zu viert" : "einzeln", sum / n, Date().timeIntervalSince(t)))
+            if tiled { try im.save(shots.appendingPathComponent("vier_\(name).png"), type: .png) }
+        }
+        check(dev[1] < dev[0] * 1.25 + 0.003, "\(name): Qualität bleibt")
+    }
 }
 
 /// Gezeichnetes Porträt mit Flecken an bekannten Stellen.
@@ -241,6 +283,14 @@ func auto() throws {
     model.skinTool = true; model.autoSkin(); wait(); check(model.stepCount == 2 && model.isLive, "Automatisch retuschiert: \(model.notice ?? "-")")
     model.skin.opacity = 20; model.skinAdjusted(); wait(); check(model.stepCount == 2, "Regler wirken nach der Automatik weiter")
     model.undo(); model.undo(); check(same(model.editor!.current, model.editor!.original), "Automatik vollständig rückgängig")
+    let sky = tmp.appendingPathComponent("glatt.png"); try smooth(6000, 4000, dots: (0..<40).map { (300 + $0 % 8 * 760, 300 + $0 / 8 * 830) }).save(sky, type: .png)
+    model.open(sky); wait(); var bar: [Double] = []; let watch = model.$progress.sink { bar.append($0) }
+    let start = Date(); model.autoRemove(markOnly: false); wait(); watch.cancel()
+    check(model.errorText == nil && model.stepCount == 1, "24 MP, glatt: \(model.notice ?? model.errorText ?? "-"), " + String(format: "%.0f s", Date().timeIntervalSince(start)))
+    check(zip(bar.dropFirst(), bar.dropFirst(2)).allSatisfy { $0 <= $1 + 0.001 }, "Fortschritt läuft nur vorwärts")
+    model.undo(); model.autoRemove(markOnly: false); pump(4); let stop = Date(); model.cancelWork(); wait()
+    check(model.stepCount == 0 && Date().timeIntervalSince(stop) < 4 && same(model.editor!.current, model.editor!.original), String(format: "Stopp wirkt nach %.1f s", Date().timeIntervalSince(stop)))
+    model.open(face); wait()
     print("Zurücksetzen und Live-Regler")
     model.skinTool = false
     c.mouseDown(with: mouse(.leftMouseDown, p)); c.mouseUp(with: mouse(.leftMouseUp, p)); check(model.hasMask && model.canReset, "Maske gemalt")
@@ -305,7 +355,7 @@ func auto() throws {
     @MainActor static func main() {
         try? FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: tmp) }
-        do { if ProcessInfo.processInfo.environment["LAIR_ONLY_AUTO"] == nil { try core(); try ui() }; try auto() } catch { print("  FAIL Ausnahme:", error); failures += 1 }
+        do { if ProcessInfo.processInfo.environment["LAIR_ONLY_AUTO"] == nil { try core(); try smoothImages(); try tiling(); try ui() }; try auto() } catch { print("  FAIL Ausnahme:", error); failures += 1 }
         print(failures == 0 ? "\nALLE TESTS OK" : "\n\(failures) FEHLER")
         try? FileManager.default.removeItem(at: tmp); exit(failures == 0 ? 0 : 1)
     }

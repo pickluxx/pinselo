@@ -9,19 +9,26 @@ final class Work {
     private let report: (Double) -> Void
     init(_ report: @escaping (Double) -> Void = { _ in }) { self.report = report }
     func cancel() { lock.lock(); stopped = true; lock.unlock() }
-    var isCancelled: Bool { lock.lock(); defer { lock.unlock() }; return stopped }
+    var isCancelled: Bool { lock.lock(); defer { lock.unlock() }; return stopped || parent?.isCancelled == true }
+    /// Teilschritt einer größeren Arbeit: eigener Fortschritt von 0 bis 1, gemeinsamer Abbruch.
+    func part(_ from: Double, _ to: Double) -> Work { Work(parent: self, from, to) }
+    private var parent: Work?
+    private convenience init(parent: Work, _ from: Double, _ to: Double) {
+        self.init { parent.report(from + $0 * (to - from)) }
+        self.parent = parent
+    }
     func step(_ value: Double) throws {
         if isCancelled { throw CancellationError() }
         report(value)
     }
 }
 
-/// LaMa als Core-ML-Modell. macOS verteilt die Arbeit auf Neural Engine, GPU und CPU.
+/// LaMa als Core-ML-Modell. Läuft bewusst auf der CPU: überall gleiches, geprüftes Ergebnis und kein
+/// minutenlanges Übersetzen für die Neural Engine beim ersten Aufruf.
 final class LamaModel {
     static let size = 768
     static let shared = LamaModel()
     private var model: MLModel?
-    private var cpuOnly = false
 
     static var url: URL? {
         if let path = ProcessInfo.processInfo.environment["PINSELO_MODEL"] { return URL(fileURLWithPath: path) }
@@ -32,29 +39,88 @@ final class LamaModel {
         if let model { return model }
         guard let url = Self.url else { throw RetouchError(L(.noModel)) }
         let config = MLModelConfiguration()
-        config.computeUnits = cpuOnly ? .cpuOnly : .all
+        config.computeUnits = .cpuOnly
         let loaded = try MLModel(contentsOf: url, configuration: config)
         model = loaded
         return loaded
     }
 
     /// image: 3 × size × size (0…1), mask: 1 × size × size (1 = ersetzen)
+    ///
+    /// Das 16-Bit-Modell liefert bei glatten Bildern in der linken oberen Ecke ungültige Werte. Außerhalb der
+    /// Fehlstelle stört das nicht. Trifft es die Fehlstelle, wird mit um 180° gedrehtem Ausschnitt gerechnet.
     func fill(image: MLMultiArray, mask: MLMultiArray) throws -> [Float] {
-        let input = try MLDictionaryFeatureProvider(dictionary: ["image": image, "mask": mask])
-        do {
-            let values = try run(input)
-            if values.allSatisfy({ $0.isFinite }) { return values }
-            if cpuOnly { throw RetouchError(L(.badModel)) }
-        } catch where !cpuOnly { NSLog("Core ML auf GPU/ANE fehlgeschlagen: \(error)") }
-        cpuOnly = true                  // zweiter Versuch auf der CPU
-        model = nil
-        return try run(input)
+        let n = Self.size, hole = mask.dataPointer.assumingMemoryBound(to: Float.self)
+        let input = image.dataPointer.assumingMemoryBound(to: Float.self)
+        func valid(_ v: [Float]) -> Bool {
+            for c in 0..<3 { for i in 0..<n * n where hole[i] > 0 && !v[c * n * n + i].isFinite { return false } }
+            return true
+        }
+        var values = try run(image, mask)
+        if !valid(values) {
+            let turned = try MLMultiArray(shape: image.shape, dataType: .float32), turnedMask = try MLMultiArray(shape: mask.shape, dataType: .float32)
+            let t = turned.dataPointer.assumingMemoryBound(to: Float.self), m = turnedMask.dataPointer.assumingMemoryBound(to: Float.self)
+            for i in 0..<n * n {
+                m[n * n - 1 - i] = hole[i]
+                for c in 0..<3 { t[c * n * n + n * n - 1 - i] = input[c * n * n + i] }
+            }
+            let back = try run(turned, turnedMask)
+            for c in 0..<3 { for i in 0..<n * n { values[c * n * n + i] = back[c * n * n + n * n - 1 - i] } }
+            guard valid(values) else { throw RetouchError(L(.badModel)) }
+        }
+        // Ungültige Randpixel durch die Vorlage ersetzen, damit das Überblenden nur gültige Werte sieht.
+        for i in values.indices where !values[i].isFinite { values[i] = input[i] }
+        matchColor(&values, input, hole)
+        return values
     }
 
-    private func run(_ input: MLFeatureProvider) throws -> [Float] {
-        guard let out = try load().prediction(from: input).featureValue(for: "output")?.multiArrayValue
-        else { throw RetouchError(L(.badModel)) }
-        return MLShapedArray<Float>(converting: out).scalars
+    /// LaMa trifft auf glatten Flächen den Farbton nicht ganz. Am Rand der Fehlstelle wird die Abweichung zur
+    /// Umgebung gemessen und weich nach innen verteilt. Große Unterschiede gelten als Bildinhalt und bleiben.
+    private func matchColor(_ values: inout [Float], _ input: UnsafeMutablePointer<Float>, _ hole: UnsafeMutablePointer<Float>) {
+        let n = Self.size, q = n / 4, inside = Plane(n, n)
+        for i in 0..<n * n { inside.p[i] = hole[i] }
+        let outside = inside.map { 1 - inside.p[$0] }
+        let core = Filters.maximum(outside, 3), ring = inside.map { inside.p[$0] * core.p[$0] }     // innerer Saum
+        let near: Float = 3, inWeight = Filters.gauss(inside, near), outWeight = Filters.gauss(outside, near)
+        // Das weiche Verteilen läuft in Viertelauflösung, das spart fast die ganze Rechenzeit.
+        func quarter(_ a: Plane) -> Plane {
+            let o = Plane(q, q)
+            for y in 0..<n { for x in 0..<n { o.p[y / 4 * q + x / 4] += a.p[y * n + x] / 16 } }
+            return o
+        }
+        let reach: [Float] = [1.5, 4.5, 13.5], small = quarter(ring), ringWeight = reach.map { Filters.gauss(small, $0) }
+        for c in 0..<3 {
+            let base = c * n * n, known = Filters.gauss(outside.map { outside.p[$0] * input[base + $0] }, near)
+            for _ in 0..<2 {
+                let made = Filters.gauss(inside.map { inside.p[$0] * values[base + $0] }, near)
+                let gap = quarter(ring.map { i -> Float in
+                    guard ring.p[i] > 0, inWeight.p[i] > 1e-3, outWeight.p[i] > 1e-3 else { return 0 }
+                    let d = known.p[i] / outWeight.p[i] - made.p[i] / inWeight.p[i], k = d / 0.06
+                    return d / (1 + k * k)
+                })
+                let spread = reach.map { Filters.gauss(gap, $0) }
+                let shift = small.map { i in
+                    var sum: Float = 0, weight: Float = 1e-6
+                    for r in reach.indices { sum += spread[r].p[i]; weight += ringWeight[r].p[i] }
+                    return sum / weight
+                }
+                for y in 0..<n { for x in 0..<n where hole[y * n + x] > 0 {
+                    let u = max(0, (Float(x) + 0.5) / 4 - 0.5), v = max(0, (Float(y) + 0.5) / 4 - 0.5)
+                    let i = min(Int(u), q - 2), j = min(Int(v), q - 2), fx = u - Float(i), fy = v - Float(j), k = j * q + i
+                    let top = shift.p[k] * (1 - fx) + shift.p[k + 1] * fx, low = shift.p[k + q] * (1 - fx) + shift.p[k + q + 1] * fx
+                    values[base + y * n + x] += top * (1 - fy) + low * fy
+                } }
+            }
+        }
+    }
+
+    private func run(_ image: MLMultiArray, _ mask: MLMultiArray) throws -> [Float] {
+        let input = try MLDictionaryFeatureProvider(dictionary: ["image": image, "mask": mask])
+        return try autoreleasepool {
+            guard let out = try load().prediction(from: input).featureValue(for: "output")?.multiArrayValue
+            else { throw RetouchError(L(.badModel)) }
+            return MLShapedArray<Float>(converting: out).scalars
+        }
     }
 }
 
@@ -128,97 +194,117 @@ enum Engine {
         return out
     }
 
+    /// Nur für Vergleichstests abschaltbar.
+    static var tileSmallSpots = true
+
     static func remove(_ mask: Mask, grow: Int, from image: PixelImage, work: Work) throws {
         let (w, h) = (image.width, image.height), n = LamaModel.size, context = 96
         guard let area = mask.bounds()?.grown(grow, in: w, h) else { return }
         try work.step(0)
         let open = dilate(mask, area, by: grow)         // noch zu füllende Pixel
 
-        // Nahe kleine Stellen gemeinsam rechnen: ein Modelllauf statt vieler.
+        // Nahe kleine Stellen kommen in denselben Ausschnitt. Vier kleine Ausschnitte teilen sich einen Modelllauf.
         typealias Group = (box: Region, runs: [(y: Int, x0: Int, x1: Int)])
+        let half = n / 2, near = 72
         var groups: [Group] = []
+        let limit = tileSmallSpots ? half - 2 * near : n - 2 * context
         for part in components(open, area) {
             if let k = groups.firstIndex(where: {
                 let u = $0.box.union(part.box)
-                return max(u.width, u.height) <= n - 2 * context
+                return max(u.width, u.height) <= limit
             }) {
                 groups[k].box = groups[k].box.union(part.box)
                 groups[k].runs += part.runs
             } else { groups.append(part) }
         }
+        let small = groups.filter { max($0.box.width, $0.box.height) <= limit && tileSmallSpots }
+        let large = groups.filter { !(max($0.box.width, $0.box.height) <= limit && tileSmallSpots) }
+        var jobs: [[Group]] = large.map { [$0] }
+        // Ein bis zwei kleine Stellen rechnen einzeln mit voller Umgebung, das kostet kaum Zeit.
+        if small.count <= 2 { jobs += small.map { [$0] } } else {
+            jobs += stride(from: 0, to: small.count, by: 4).map { Array(small[$0..<min($0 + 4, small.count)]) }
+        }
 
-        for (number, group) in groups.enumerated() {
-            try work.step(Double(number) / Double(groups.count))
-            let box = group.box, longest = max(box.width, box.height)
-            let side = max(n, longest + 2 * max(context, longest / 2))
-            func origin(_ a: Int, _ b: Int, _ limit: Int) -> Int {
-                side >= limit ? (limit - side) / 2 : min(max(0, (a + b - side) / 2), limit - side)
+        for (number, job) in jobs.enumerated() {
+            try work.step(Double(number) / Double(jobs.count))
+            let input = try MLMultiArray(shape: [1, 3, n as NSNumber, n as NSNumber], dataType: .float32)
+            let holes = try MLMultiArray(shape: [1, 1, n as NSNumber, n as NSNumber], dataType: .float32)
+            let ip = input.dataPointer.assumingMemoryBound(to: Float.self)
+            let hp = holes.dataPointer.assumingMemoryBound(to: Float.self)
+            let cell = job.count == 1 ? n : half
+            // Ausschnitte: Lage im Bild und im Modellfeld. Leere Felder wiederholen den ersten Ausschnitt.
+            let views = (0..<(job.count == 1 ? 1 : 4)).map { k -> (ox: Int, oy: Int, side: Int, cx: Int, cy: Int) in
+                let box = job[k < job.count ? k : 0].box, longest = max(box.width, box.height), margin = job.count == 1 ? context : near
+                let side = max(cell, longest + 2 * max(margin, longest / 2))
+                // Möglichst im Bild bleiben, aber ringsum Umgebung lassen. Am Bildrand wird sie gespiegelt.
+                func origin(_ a: Int, _ b: Int, _ limit: Int) -> Int {
+                    let inside = side >= limit ? (limit - side) / 2 : min(max(0, (a + b - side) / 2), limit - side)
+                    return max(b + margin - side, min(a - margin, inside))
+                }
+                return (origin(box.x0, box.x1, w), origin(box.y0, box.y1, h), side, k % 2 * cell, k / 2 * cell)
             }
-            let ox = origin(box.x0, box.x1, w), oy = origin(box.y0, box.y1, h)
-            let ratio = Double(side) / Double(n)
-
-            // Quadratischen Ausschnitt flächengemittelt verkleinern, außerhalb des Bildes spiegeln.
             func mirror(_ v: Int, _ limit: Int) -> Int {
                 if limit == 1 { return 0 }
                 let period = 2 * limit, m = ((v % period) + period) % period
                 return m < limit ? m : period - 1 - m
             }
-            let input = try MLMultiArray(shape: [1, 3, n as NSNumber, n as NSNumber], dataType: .float32)
-            let holes = try MLMultiArray(shape: [1, 1, n as NSNumber, n as NSNumber], dataType: .float32)
-            let ip = input.dataPointer.assumingMemoryBound(to: Float.self)
-            let hp = holes.dataPointer.assumingMemoryBound(to: Float.self)
-            DispatchQueue.concurrentPerform(iterations: n) { j in
-                let ya = oy + Int(Double(j) * ratio), yb = max(ya + 1, oy + Int(Double(j + 1) * ratio))
-                for i in 0..<n {
-                    let xa = ox + Int(Double(i) * ratio), xb = max(xa + 1, ox + Int(Double(i + 1) * ratio))
-                    var sum = (Float(0), Float(0), Float(0)), known: Float = 0, hole = false
-                    for y in ya..<yb {
-                        let sy = mirror(y, h)
-                        for x in xa..<xb {
-                            let sx = mirror(x, w)
-                            if open.row(sy)[sx] != 0 || (image.alpha.map { $0.row(sy)[sx] == 0 } ?? false) { hole = true; continue }
-                            let p = image.at(sx, sy)
-                            sum.0 += Float(p[0]); sum.1 += Float(p[1]); sum.2 += Float(p[2]); known += 1
+            for view in views {
+                let ratio = Double(view.side) / Double(cell)
+                DispatchQueue.concurrentPerform(iterations: cell) { j in
+                    let ya = view.oy + Int(Double(j) * ratio), yb = max(ya + 1, view.oy + Int(Double(j + 1) * ratio))
+                    for i in 0..<cell {
+                        let xa = view.ox + Int(Double(i) * ratio), xb = max(xa + 1, view.ox + Int(Double(i + 1) * ratio))
+                        var sum = (Float(0), Float(0), Float(0)), known: Float = 0, hole = false
+                        for y in ya..<yb {
+                            let sy = mirror(y, h)
+                            for x in xa..<xb {
+                                let sx = mirror(x, w)
+                                if open.row(sy)[sx] != 0 || (image.alpha.map { $0.row(sy)[sx] == 0 } ?? false) { hole = true; continue }
+                                let p = image.at(sx, sy)
+                                sum.0 += Float(p[0]); sum.1 += Float(p[1]); sum.2 += Float(p[2]); known += 1
+                            }
                         }
+                        let k = known > 0 ? 1 / (known * 65535) : 0, at = (view.cy + j) * n + view.cx + i
+                        ip[at] = sum.0 * k; ip[at + n * n] = sum.1 * k; ip[at + 2 * n * n] = sum.2 * k
+                        hp[at] = hole ? 1 : 0
                     }
-                    let k = known > 0 ? 1 / (known * 65535) : 0, at = j * n + i
-                    ip[at] = sum.0 * k; ip[at + n * n] = sum.1 * k; ip[at + 2 * n * n] = sum.2 * k
-                    hp[at] = hole ? 1 : 0
                 }
             }
             if !(0..<n * n).contains(where: { hp[$0] == 0 }) {
                 throw RetouchError(L(.maskCoversAll))
             }
             let filled = try LamaModel.shared.fill(image: input, mask: holes)
-
-            // Weicher Übergang im Zugaberand, volle Deckung unter der gemalten Maske.
-            let zone = box.grown(grow + 1, in: w, h)
-            let hard = Plane(zone.width, zone.height)
-            for y in 0..<zone.height {
-                let m = mask.row(zone.y0 + y) + zone.x0
-                for x in 0..<zone.width { hard.p[y * zone.width + x] = m[x] > 0 ? 1 : 0 }
-            }
-            let soft = Filters.gauss(Filters.maximum(hard, max(1, grow / 2)), max(0.5, Float(grow) / 6))
-            filled.withUnsafeBufferPointer { f in
-                for run in group.runs {
-                    let v = min(max((Double(run.y - oy) + 0.5) / ratio - 0.5, 0), Double(n - 1))
-                    let j = min(Int(v), n - 2), fy = Float(v - Double(j))
-                    for x in run.x0..<run.x1 {
-                        let k = (run.y - zone.y0) * zone.width + x - zone.x0
-                        let a = max(hard.p[k], min(1, soft.p[k]))
-                        if a < 0.002 { continue }
-                        let u = min(max((Double(x - ox) + 0.5) / ratio - 0.5, 0), Double(n - 1))
-                        let i = min(Int(u), n - 2), fx = Float(u - Double(i)), d = image.at(x, run.y)
-                        for c in 0..<3 {
-                            let q = f.baseAddress! + c * n * n + j * n + i
-                            let top = q[0] + (q[1] - q[0]) * fx, low = q[n] + (q[n + 1] - q[n]) * fx
-                            let new = min(1, max(0, top + (low - top) * fy)) * 65535
-                            d[c] = UInt16((Float(d[c]) + (new - Float(d[c])) * a).rounded())
+            for (group, view) in zip(job, views) {
+                let ratio = Double(view.side) / Double(cell), box = group.box
+                // Weicher Übergang im Zugaberand, volle Deckung unter der gemalten Maske.
+                let zone = box.grown(grow + 1, in: w, h)
+                let hard = Plane(zone.width, zone.height)
+                for y in 0..<zone.height {
+                    let m = mask.row(zone.y0 + y) + zone.x0
+                    for x in 0..<zone.width { hard.p[y * zone.width + x] = m[x] > 0 ? 1 : 0 }
+                }
+                let soft = Filters.gauss(Filters.maximum(hard, max(1, grow / 2)), max(0.5, Float(grow) / 6))
+                filled.withUnsafeBufferPointer { f in
+                    for run in group.runs {
+                        let v = min(max((Double(run.y - view.oy) + 0.5) / ratio - 0.5, 0), Double(cell - 1))
+                        let j = min(Int(v), cell - 2), fy = Float(v - Double(j))
+                        for x in run.x0..<run.x1 {
+                            let k = (run.y - zone.y0) * zone.width + x - zone.x0
+                            let a = max(hard.p[k], min(1, soft.p[k]))
+                            if a < 0.002 { continue }
+                            let u = min(max((Double(x - view.ox) + 0.5) / ratio - 0.5, 0), Double(cell - 1))
+                            let i = min(Int(u), cell - 2), fx = Float(u - Double(i)), d = image.at(x, run.y)
+                            for c in 0..<3 {
+                                let q = f.baseAddress! + c * n * n + (view.cy + j) * n + view.cx + i
+                                let top = q[0] + (q[1] - q[0]) * fx, low = q[n] + (q[n + 1] - q[n]) * fx
+                                let new = min(1, max(0, top + (low - top) * fy)) * 65535
+                                d[c] = UInt16((Float(d[c]) + (new - Float(d[c])) * a).rounded())
+                            }
                         }
                     }
                 }
+                for run in group.runs { memset(open.row(run.y) + run.x0, 0, run.x1 - run.x0) }
             }
-            for run in group.runs { memset(open.row(run.y) + run.x0, 0, run.x1 - run.x0) }
         }
         try work.step(1)
     }
