@@ -1,0 +1,365 @@
+import Accelerate
+import CoreML
+import Foundation
+
+/// Fortschritt und Abbruch einer laufenden Berechnung.
+final class Work {
+    private let lock = NSLock()
+    private var stopped = false
+    private let report: (Double) -> Void
+    init(_ report: @escaping (Double) -> Void = { _ in }) { self.report = report }
+    func cancel() { lock.lock(); stopped = true; lock.unlock() }
+    var isCancelled: Bool { lock.lock(); defer { lock.unlock() }; return stopped }
+    func step(_ value: Double) throws {
+        if isCancelled { throw CancellationError() }
+        report(value)
+    }
+}
+
+/// LaMa als Core-ML-Modell. macOS verteilt die Arbeit auf Neural Engine, GPU und CPU.
+final class LamaModel {
+    static let size = 768
+    static let shared = LamaModel()
+    private var model: MLModel?
+    private var cpuOnly = false
+
+    static var url: URL? {
+        if let path = ProcessInfo.processInfo.environment["PINSELO_MODEL"] { return URL(fileURLWithPath: path) }
+        return Bundle.main.url(forResource: "LaMa", withExtension: "mlmodelc")
+    }
+
+    private func load() throws -> MLModel {
+        if let model { return model }
+        guard let url = Self.url else { throw RetouchError(L(.noModel)) }
+        let config = MLModelConfiguration()
+        config.computeUnits = cpuOnly ? .cpuOnly : .all
+        let loaded = try MLModel(contentsOf: url, configuration: config)
+        model = loaded
+        return loaded
+    }
+
+    /// image: 3 × size × size (0…1), mask: 1 × size × size (1 = ersetzen)
+    func fill(image: MLMultiArray, mask: MLMultiArray) throws -> [Float] {
+        let input = try MLDictionaryFeatureProvider(dictionary: ["image": image, "mask": mask])
+        do {
+            let values = try run(input)
+            if values.allSatisfy({ $0.isFinite }) { return values }
+            if cpuOnly { throw RetouchError(L(.badModel)) }
+        } catch where !cpuOnly { NSLog("Core ML auf GPU/ANE fehlgeschlagen: \(error)") }
+        cpuOnly = true                  // zweiter Versuch auf der CPU
+        model = nil
+        return try run(input)
+    }
+
+    private func run(_ input: MLFeatureProvider) throws -> [Float] {
+        guard let out = try load().prediction(from: input).featureValue(for: "output")?.multiArrayValue
+        else { throw RetouchError(L(.badModel)) }
+        return MLShapedArray<Float>(converting: out).scalars
+    }
+}
+
+enum Engine {
+    static func apply(_ step: Step, to image: PixelImage, work: Work) throws {
+        switch step.tool {
+        case .remove(let grow):
+            guard let mask = step.mask else { return }
+            try remove(mask, grow: max(1, Int(grow.rounded())), from: image, work: work)
+        case .skin(let settings):
+            try retouchSkin(image, mask: step.mask, settings, work: work)
+        }
+    }
+
+    /// Bereich, den ein Schritt höchstens verändert.
+    static func affected(_ step: Step, _ image: PixelImage) -> Region? {
+        guard let mask = step.mask else { return image.bounds }
+        guard let r = mask.bounds() else { return nil }
+        if case .remove(let grow) = step.tool { return r.grown(Int(grow.rounded()) + 2, in: image.width, image.height) }
+        return r
+    }
+
+    // MARK: Objekte entfernen
+
+    static func dilate(_ mask: Mask, _ region: Region, by r: Int) -> Mask {
+        let out = Mask(width: mask.width, height: mask.height)
+        let k = vImagePixelCount(2 * r + 1)
+        // Nur positive Werte zählen: auch weiche Pinselränder gehören zur Fehlstelle.
+        let binary = Mask(width: region.width, height: region.height)
+        for y in 0..<region.height {
+            let s = mask.row(region.y0 + y) + region.x0, d = binary.row(y)
+            for x in 0..<region.width { d[x] = s[x] > 0 ? 255 : 0 }
+        }
+        var s = vImage_Buffer(data: binary.data, height: vImagePixelCount(region.height),
+                              width: vImagePixelCount(region.width), rowBytes: region.width)
+        var d = vImage_Buffer(data: out.row(region.y0) + region.x0, height: vImagePixelCount(region.height),
+                              width: vImagePixelCount(region.width), rowBytes: mask.width)
+        vImageMax_Planar8(&s, &d, nil, 0, 0, k, k, vImage_Flags(kvImageNoFlags))
+        return out
+    }
+
+    /// Zusammenhängende Flächen (4er-Nachbarschaft) über Zeilenläufe und Union-Find.
+    static func components(_ mask: Mask, _ region: Region) -> [(box: Region, runs: [(y: Int, x0: Int, x1: Int)])] {
+        var runs: [(y: Int, x0: Int, x1: Int)] = [], parent: [Int] = []
+        func root(_ i: Int) -> Int {
+            var i = i
+            while parent[i] != i { parent[i] = parent[parent[i]]; i = parent[i] }
+            return i
+        }
+        var previous = 0..<0
+        for y in region.y0..<region.y1 {
+            let p = mask.row(y), start = runs.count
+            var x = region.x0
+            while x < region.x1 {
+                if p[x] == 0 { x += 1; continue }
+                let x0 = x
+                while x < region.x1 && p[x] != 0 { x += 1 }
+                let id = runs.count
+                runs.append((y, x0, x)); parent.append(id)
+                for j in previous where runs[j].x0 < x && runs[j].x1 > x0 { parent[root(j)] = root(id) }
+            }
+            previous = start..<runs.count
+        }
+        var index: [Int: Int] = [:]
+        var out: [(box: Region, runs: [(y: Int, x0: Int, x1: Int)])] = []
+        for (i, run) in runs.enumerated() {
+            let r = root(i), box = Region(x0: run.x0, y0: run.y, x1: run.x1, y1: run.y + 1)
+            if let k = index[r] { out[k].box = out[k].box.union(box); out[k].runs.append(run) }
+            else { index[r] = out.count; out.append((box, [run])) }
+        }
+        return out
+    }
+
+    static func remove(_ mask: Mask, grow: Int, from image: PixelImage, work: Work) throws {
+        let (w, h) = (image.width, image.height), n = LamaModel.size, context = 96
+        guard let area = mask.bounds()?.grown(grow, in: w, h) else { return }
+        try work.step(0)
+        let open = dilate(mask, area, by: grow)         // noch zu füllende Pixel
+
+        // Nahe kleine Stellen gemeinsam rechnen: ein Modelllauf statt vieler.
+        typealias Group = (box: Region, runs: [(y: Int, x0: Int, x1: Int)])
+        var groups: [Group] = []
+        for part in components(open, area) {
+            if let k = groups.firstIndex(where: {
+                let u = $0.box.union(part.box)
+                return max(u.width, u.height) <= n - 2 * context
+            }) {
+                groups[k].box = groups[k].box.union(part.box)
+                groups[k].runs += part.runs
+            } else { groups.append(part) }
+        }
+
+        for (number, group) in groups.enumerated() {
+            try work.step(Double(number) / Double(groups.count))
+            let box = group.box, longest = max(box.width, box.height)
+            let side = max(n, longest + 2 * max(context, longest / 2))
+            func origin(_ a: Int, _ b: Int, _ limit: Int) -> Int {
+                side >= limit ? (limit - side) / 2 : min(max(0, (a + b - side) / 2), limit - side)
+            }
+            let ox = origin(box.x0, box.x1, w), oy = origin(box.y0, box.y1, h)
+            let ratio = Double(side) / Double(n)
+
+            // Quadratischen Ausschnitt flächengemittelt verkleinern, außerhalb des Bildes spiegeln.
+            func mirror(_ v: Int, _ limit: Int) -> Int {
+                if limit == 1 { return 0 }
+                let period = 2 * limit, m = ((v % period) + period) % period
+                return m < limit ? m : period - 1 - m
+            }
+            let input = try MLMultiArray(shape: [1, 3, n as NSNumber, n as NSNumber], dataType: .float32)
+            let holes = try MLMultiArray(shape: [1, 1, n as NSNumber, n as NSNumber], dataType: .float32)
+            let ip = input.dataPointer.assumingMemoryBound(to: Float.self)
+            let hp = holes.dataPointer.assumingMemoryBound(to: Float.self)
+            DispatchQueue.concurrentPerform(iterations: n) { j in
+                let ya = oy + Int(Double(j) * ratio), yb = max(ya + 1, oy + Int(Double(j + 1) * ratio))
+                for i in 0..<n {
+                    let xa = ox + Int(Double(i) * ratio), xb = max(xa + 1, ox + Int(Double(i + 1) * ratio))
+                    var sum = (Float(0), Float(0), Float(0)), known: Float = 0, hole = false
+                    for y in ya..<yb {
+                        let sy = mirror(y, h)
+                        for x in xa..<xb {
+                            let sx = mirror(x, w)
+                            if open.row(sy)[sx] != 0 || (image.alpha.map { $0.row(sy)[sx] == 0 } ?? false) { hole = true; continue }
+                            let p = image.at(sx, sy)
+                            sum.0 += Float(p[0]); sum.1 += Float(p[1]); sum.2 += Float(p[2]); known += 1
+                        }
+                    }
+                    let k = known > 0 ? 1 / (known * 65535) : 0, at = j * n + i
+                    ip[at] = sum.0 * k; ip[at + n * n] = sum.1 * k; ip[at + 2 * n * n] = sum.2 * k
+                    hp[at] = hole ? 1 : 0
+                }
+            }
+            if !(0..<n * n).contains(where: { hp[$0] == 0 }) {
+                throw RetouchError(L(.maskCoversAll))
+            }
+            let filled = try LamaModel.shared.fill(image: input, mask: holes)
+
+            // Weicher Übergang im Zugaberand, volle Deckung unter der gemalten Maske.
+            let zone = box.grown(grow + 1, in: w, h)
+            let hard = Plane(zone.width, zone.height)
+            for y in 0..<zone.height {
+                let m = mask.row(zone.y0 + y) + zone.x0
+                for x in 0..<zone.width { hard.p[y * zone.width + x] = m[x] > 0 ? 1 : 0 }
+            }
+            let soft = Filters.gauss(Filters.maximum(hard, max(1, grow / 2)), max(0.5, Float(grow) / 6))
+            filled.withUnsafeBufferPointer { f in
+                for run in group.runs {
+                    let v = min(max((Double(run.y - oy) + 0.5) / ratio - 0.5, 0), Double(n - 1))
+                    let j = min(Int(v), n - 2), fy = Float(v - Double(j))
+                    for x in run.x0..<run.x1 {
+                        let k = (run.y - zone.y0) * zone.width + x - zone.x0
+                        let a = max(hard.p[k], min(1, soft.p[k]))
+                        if a < 0.002 { continue }
+                        let u = min(max((Double(x - ox) + 0.5) / ratio - 0.5, 0), Double(n - 1))
+                        let i = min(Int(u), n - 2), fx = Float(u - Double(i)), d = image.at(x, run.y)
+                        for c in 0..<3 {
+                            let q = f.baseAddress! + c * n * n + j * n + i
+                            let top = q[0] + (q[1] - q[0]) * fx, low = q[n] + (q[n + 1] - q[n]) * fx
+                            let new = min(1, max(0, top + (low - top) * fy)) * 65535
+                            d[c] = UInt16((Float(d[c]) + (new - Float(d[c])) * a).rounded())
+                        }
+                    }
+                }
+            }
+            for run in group.runs { memset(open.row(run.y) + run.x0, 0, run.x1 - run.x0) }
+        }
+        try work.step(1)
+    }
+
+    // MARK: Haut und Porträt
+
+    /// Frequenztrennung: Farbflecken glätten, Poren behalten, Konturen schützen.
+    static func retouchSkin(_ image: PixelImage, mask: Mask?, _ s: SkinSettings, work: Work) throws {
+        guard s.opacity > 0, let area = mask == nil ? image.bounds : mask!.bounds() else { return }
+        let r = max(2, Int(s.radius.rounded())), fine = max(0.8, Float(r) / 6), feather = max(1, Float(r) / 3)
+        // Kontraste deutlich über dieser Schwelle gelten als Kontur.
+        let eps = pow(0.004 + 0.045 * Float(s.smooth) / 100, 2)
+        let opacity = Float(s.opacity) / 100, texture = Float(s.texture) / 100
+        let border = 3 * r + Int(4 * fine) + Int(4 * feather) + 4, tile = 768
+        let sourceArea = area.grown(border, in: image.width, image.height)
+        let original = image.extract(sourceArea)        // Kacheln lesen immer unveränderte Pixel
+        var tiles: [Region] = []
+        for y in stride(from: area.y0, to: area.y1, by: tile) {
+            for x in stride(from: area.x0, to: area.x1, by: tile) {
+                tiles.append(Region(x0: x, y0: y, x1: min(x + tile, area.x1), y1: min(y + tile, area.y1)))
+            }
+        }
+        let lock = NSLock()
+        var done = 0
+        original.withUnsafeBufferPointer { src in
+            DispatchQueue.concurrentPerform(iterations: tiles.count) { index in
+                if work.isCancelled { return }
+                autoreleasepool {
+                    let t = tiles[index], o = t.grown(border, in: image.width, image.height)
+                    let rgb = (0..<3).map { c -> Plane in
+                        let p = Plane(o.width, o.height)
+                        for y in 0..<o.height {
+                            let row = src.baseAddress! + ((o.y0 + y - sourceArea.y0) * sourceArea.width + o.x0 - sourceArea.x0) * 3 + c
+                            for x in 0..<o.width { p.p[y * o.width + x] = Float(row[x * 3]) / 65535 }
+                        }
+                        return p
+                    }
+                    let base = rgb.map { Filters.gauss($0, fine) }
+                    let (R, G, B) = (base[0].p, base[1].p, base[2].p)
+                    let luma = base[0].map { 0.299 * R[$0] + 0.587 * G[$0] + 0.114 * B[$0] }
+                    let mean = Filters.box(luma, r)
+                    let square = Filters.box(luma.map { luma.p[$0] * luma.p[$0] }, r)
+                    let variance = mean.map { max(0, square.p[$0] - mean.p[$0] * mean.p[$0]) }
+                    let peak = Filters.maximum(variance, max(1, r / 2))
+                    let flat = Filters.box(peak.map { min(1, max(0, (0.07 - peak.p[$0].squareRoot()) / 0.03)) }, max(1, r / 3))
+                    let weight: Plane
+                    if s.skinOnly {
+                        // Weiche Ellipse um den üblichen Hautbereich in Cr/Cb.
+                        weight = Filters.gauss(luma.map { i in
+                            let cr = (R[i] - luma.p[i]) * 0.713 + 0.5, cb = (B[i] - luma.p[i]) * 0.564 + 0.5
+                            let d = (pow((cr - 0.6) / 0.095, 2) + pow((cb - 0.4) / 0.115, 2)).squareRoot()
+                            return min(1, max(0, (1.25 - d) / 0.5)) * min(1, luma.p[i] / 0.12)
+                        }, feather)
+                    } else { weight = luma.map { _ in 1 } }
+
+                    for c in 0..<3 {
+                        let b = base[c].p, meanC = Filters.box(base[c], r)
+                        let cross = Filters.box(luma.map { luma.p[$0] * b[$0] }, r)
+                        let slope = mean.map { (cross.p[$0] - mean.p[$0] * meanC.p[$0]) / (variance.p[$0] + eps) }
+                        let shift = Filters.box(mean.map { meanC.p[$0] - slope.p[$0] * mean.p[$0] }, r)
+                        let gain = Filters.box(slope, r)
+                        for y in t.y0..<t.y1 {
+                            let m = mask?.row(y)
+                            for x in t.x0..<t.x1 {
+                                let i = (y - o.y0) * o.width + x - o.x0
+                                let a = opacity * min(1, weight.p[i]) * (m.map { Float($0[x]) / 255 } ?? 1)
+                                if a < 0.002 { continue }
+                                let smooth = b[i] + (gain.p[i] * luma.p[i] + shift.p[i] - b[i]) * flat.p[i]
+                                let new = smooth + (rgb[c].p[i] - b[i]) * texture
+                                let old = rgb[c].p[i]
+                                image.at(x, y)[c] = UInt16((min(1, max(0, old + (new - old) * a)) * 65535).rounded())
+                            }
+                        }
+                    }
+                }
+                lock.lock()
+                done += 1
+                try? work.step(Double(done) / Double(tiles.count))
+                lock.unlock()
+            }
+        }
+        if work.isCancelled { throw CancellationError() }
+    }
+}
+
+/// Arbeitsbild mit Schrittliste. Rückgängig sichert je Schritt nur den geänderten Bereich.
+final class Editor {
+    let original: PixelImage
+    let current: PixelImage
+    private(set) var steps: [Step] = []
+    /// Zustand vor (bzw. beim Wiederholen: nach) einer Änderung: Schrittliste und die Pixel im Bereich.
+    private typealias Entry = (steps: [Step], region: Region, pixels: [UInt16])
+    private var undoStack: [Entry] = []
+    private var redoStack: [Entry] = []
+
+    init(_ image: PixelImage) {
+        original = image
+        current = image.copy()
+    }
+    var canUndo: Bool { !undoStack.isEmpty }
+    var canRedo: Bool { !redoStack.isEmpty }
+
+    /// Führt den Schritt aus. Bei Fehler oder Abbruch bleibt der alte Zustand erhalten.
+    @discardableResult
+    func apply(_ step: Step, work: Work = Work()) throws -> Region? {
+        guard let region = Engine.affected(step, current) else { return nil }
+        let before = current.extract(region)
+        do { try Engine.apply(step, to: current, work: work) } catch {
+            current.insert(before, at: region)
+            throw error
+        }
+        undoStack.append((steps, region, before))
+        steps.append(step)
+        redoStack.removeAll()
+        return region
+    }
+
+    /// Rechnet den letzten Schritt mit neuen Werten.
+    func replaceLast(with step: Step, work: Work) throws -> Region? {
+        undo()
+        do { return try apply(step, work: work) } catch { redo(); throw error }
+    }
+
+    /// Zurück zum Original. Zählt als ein Schritt im Verlauf und lässt sich zurücknehmen.
+    func reset() -> Region? {
+        guard !steps.isEmpty, let first = undoStack.first else { return nil }
+        let region = undoStack.dropFirst().reduce(first.region) { $0.union($1.region) }
+        undoStack.append((steps, region, current.extract(region)))
+        redoStack.removeAll()
+        current.insert(original.extract(region), at: region)
+        steps = []
+        return region
+    }
+
+    private func swap(_ from: inout [Entry], _ to: inout [Entry]) -> Region? {
+        guard let entry = from.popLast() else { return nil }
+        to.append((steps, entry.region, current.extract(entry.region)))
+        current.insert(entry.pixels, at: entry.region)
+        steps = entry.steps
+        return entry.region
+    }
+    @discardableResult func undo() -> Region? { swap(&undoStack, &redoStack) }
+    @discardableResult func redo() -> Region? { swap(&redoStack, &undoStack) }
+}

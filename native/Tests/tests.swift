@@ -1,0 +1,312 @@
+// Prüft Bildkern und Oberfläche ohne Photoshop. Start über native/Tests/run.sh
+import AppKit
+import SwiftUI
+import UniformTypeIdentifiers
+
+var failures = 0
+func check(_ ok: Bool, _ name: String) { print(ok ? "  ok  " : "  FAIL", name); if !ok { failures += 1 } }
+let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("lair-swift-\(getpid())")
+let shots = ProcessInfo.processInfo.environment["LAIR_SHOTS"].map { URL(fileURLWithPath: $0) } ?? tmp
+
+struct Random { var s: UInt64 = 42
+    mutating func next() -> Double { s = s &* 6364136223846793005 &+ 1442695040888963407; return Double(s >> 33) / Double(1 << 31) }
+    mutating func normal() -> Double { (0..<6).reduce(0) { a, _ in a + next() } / 0.707 - 4.243 } }
+
+/// Ziegelwand mit blauem Ball, rechts eine Hautfläche mit Flecken und Poren.
+func scene(_ w: Int, _ h: Int, ball: (x: Int, y: Int, r: Int)?) -> PixelImage {
+    var rng = Random()
+    let img = PixelImage(width: w, height: h, colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!)
+    let blot = Plane(w, h); for i in 0..<w * h { blot.p[i] = Float(rng.normal()) }
+    let blotch = Filters.gauss(blot, 7)
+    for y in 0..<h { for x in 0..<w {
+        var c: [Double]
+        let joint = y % 48 < 5 || (x + (y / 48 % 2) * 48) % 96 < 5
+        c = joint ? [0.75, 0.73, 0.70] : [0.45, 0.47, 0.52]
+        let ex = (Double(x) - Double(w) * 0.72) / (Double(w) * 0.17), ey = (Double(y) - Double(h) * 0.5) / (Double(h) * 0.38)
+        if ex * ex + ey * ey < 1 { let b = Double(blotch.p[y * w + x]) * 0.55; c = [0.80 * (1 + 0.35 * b), 0.61 * (1 + 0.7 * b), 0.51 * (1 + 0.8 * b)] }
+        let n = rng.normal() * 0.012
+        if let ball, (x - ball.x) * (x - ball.x) + (y - ball.y) * (y - ball.y) < ball.r * ball.r { c = [0.05, 0.2, 0.8] }
+        for k in 0..<3 { img.at(x, y)[k] = UInt16(min(1, max(0, c[k] + n)) * 65535) }
+    } }
+    return img
+}
+func disc(_ w: Int, _ h: Int, _ x: Int, _ y: Int, _ r: Double) -> Mask {
+    let m = Mask(width: w, height: h); Brush(radius: r, softness: 0.1).dab(m, Double(x), Double(y), erase: false); return m }
+func same(_ a: PixelImage, _ b: PixelImage) -> Bool { memcmp(a.data, b.data, a.width * a.height * 6) == 0 }
+func maxDiff(_ a: PixelImage, _ b: PixelImage) -> Int { (0..<a.width * a.height * 3).reduce(0) { max($0, abs(Int(a.data[$1]) - Int(b.data[$1]))) } }
+
+func core() throws {
+    print("Dateien")
+    let small = scene(301, 203, ball: nil)
+    for bits in [8, 16] { for type in [UTType.tiff, .png] {
+        small.bits = bits
+        let url = tmp.appendingPathComponent("t.\(type.preferredFilenameExtension!)")
+        try small.save(url, type: type)
+        let a = try PixelImage.load(url); try a.save(url, type: type); let b = try PixelImage.load(url)
+        check(a.bits == bits && same(a, b) && maxDiff(a, small) <= (bits == 8 ? 129 : 0), "\(type.preferredFilenameExtension!) \(bits) Bit bitgenau")
+    } }
+    // Drehung aus den Kameradaten
+    small.bits = 8
+    let rot = tmp.appendingPathComponent("rot.png"); try small.save(rot, type: .png)
+    let cg = CGImageSourceCreateImageAtIndex(CGImageSourceCreateWithURL(rot as CFURL, nil)!, 0, nil)!
+    for o in 2...8 {
+        let u = tmp.appendingPathComponent("o\(o).tiff")
+        let d = CGImageDestinationCreateWithURL(u as CFURL, UTType.tiff.identifier as CFString, 1, nil)!
+        CGImageDestinationAddImage(d, cg, [kCGImagePropertyOrientation: o] as CFDictionary); CGImageDestinationFinalize(d)
+        let mine = try PixelImage.load(u)
+        let ref = CGImageSourceCreateThumbnailAtIndex(CGImageSourceCreateWithURL(u as CFURL, nil)!, 0,
+            [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceThumbnailMaxPixelSize: 301] as CFDictionary)!
+        let r = tmp.appendingPathComponent("r.png"), rd = CGImageDestinationCreateWithURL(r as CFURL, UTType.png.identifier as CFString, 1, nil)!
+        CGImageDestinationAddImage(rd, ref, nil); CGImageDestinationFinalize(rd)
+        let apple = try PixelImage.load(r)
+        check(mine.width == apple.width && mine.height == apple.height && maxDiff(mine, apple) <= 257 * 3, "Ausrichtung \(o) wie bei Apple")
+    }
+
+    print("Objekt entfernen (echtes Modell)")
+    let w = 1500, h = 1000, ball = (x: 330, y: 420, r: 80)
+    let clean = scene(w, h, ball: nil), img = scene(w, h, ball: ball)
+    let mask = disc(w, h, ball.x, ball.y, 92), editor = Editor(img)
+    let t = Date()
+    let region = try editor.apply(Step(tool: .remove(grow: 6), mask: mask))!
+    print(String(format: "  Laden + Rechnen: %.1f s", Date().timeIntervalSince(t)))
+    var err = 0.0, n = 0.0, outside = true
+    for y in 0..<h { for x in 0..<w { for c in 0..<3 {
+        if mask.row(y)[x] > 0 { err += abs(Double(editor.current.at(x, y)[c]) - Double(clean.at(x, y)[c])) / 65535; n += 1 }
+        if x < region.x0 || x >= region.x1 || y < region.y0 || y >= region.y1 { outside = outside && editor.current.at(x, y)[c] == img.at(x, y)[c] }
+    } } }
+    check(err / n < 0.06, String(format: "Mauerwerk rekonstruiert (mittlere Abweichung %.3f)", err / n))
+    check(outside, "Pixel ausserhalb bitgenau")
+
+    print("Porträt")
+    let before = editor.current.copy(); var s = SkinSettings(); s.opacity = 100; s.smooth = 60; s.radius = 14
+    try editor.apply(Step(tool: .skin(s), mask: nil))
+    func band(_ i: PixelImage, _ lo: Float?, _ hi: Float) -> Double {
+        let r = Region(x0: Int(Double(w) * 0.62), y0: 350, x1: Int(Double(w) * 0.82), y1: 650), p = Plane(r.width, r.height)
+        for y in 0..<r.height { for x in 0..<r.width { p.p[y * r.width + x] = Float(i.at(r.x0 + x, r.y0 + y)[1]) / 65535 } }
+        let a = lo.map { Filters.gauss(p, $0) } ?? p, b = Filters.gauss(p, hi)
+        return ((0..<p.count).reduce(0.0) { $0 + pow(Double(a.p[$1] - b.p[$1]), 2) } / Double(p.count)).squareRoot() }
+    check(band(editor.current, 4, 20) / band(before, 4, 20) < 0.6, "Flecken geglättet")
+    check(band(editor.current, nil, 1) / band(before, nil, 1) > 0.85, "Poren erhalten")
+    var wall = true
+    for y in 0..<h { for x in 0..<Int(Double(w) * 0.5) { for c in 0..<3 { wall = wall && editor.current.at(x, y)[c] == before.at(x, y)[c] } } }
+    check(wall, "Wand unberührt")
+    let final = editor.current.copy()
+    editor.undo(); editor.undo(); check(same(editor.current, img), "Rückgängig"); editor.redo(); editor.redo(); check(same(editor.current, final), "Wiederholen")
+
+    print("Rezept")
+    let json = try Recipe(steps: editor.steps, width: w, height: h).json()
+    check(json.allSatisfy { $0 < 128 }, "ASCII, \(json.count) Bytes")
+    let again = Editor(img), decoded = try JSONDecoder().decode(Recipe.self, from: json)
+    for step in try decoded.steps(width: w, height: h) { try again.apply(step) }
+    check(maxDiff(again.current, final) < 200, "reproduziert das Ergebnis (max. \(maxDiff(again.current, final)) von 65535)")
+    check(try decoded.steps(width: w / 2, height: h / 2)[0].mask!.bounds()!.width < 100, "skaliert mit")
+    if ProcessInfo.processInfo.environment["LAIR_RECIPE"] != nil {
+        let m = disc(400, 300, 200, 150, 40); var k = SkinSettings(); k.skinOnly = false; k.radius = 6
+        try Recipe(steps: [Step(tool: .remove(grow: 4), mask: m), Step(tool: .skin(k), mask: m)], width: 400, height: 300).json()
+            .write(to: URL(fileURLWithPath: ProcessInfo.processInfo.environment["LAIR_RECIPE"]!))
+    }
+
+    print("Grenzfälle")
+    let edge = Mask(width: w, height: h); for y in 0..<40 { for x in 0..<60 { edge.row(y)[x] = 255; edge.row(h - 1 - y)[w - 1 - x] = 255 } }
+    try Editor(img).apply(Step(tool: .remove(grow: 5), mask: edge)); check(true, "Masken am Rand")
+    let e2 = Editor(small); try e2.apply(Step(tool: .remove(grow: 3), mask: disc(301, 203, 100, 100, 20))); check(!same(e2.current, small), "Bild kleiner als das Modellfenster")
+    let e3 = Editor(img)
+    do { try e3.apply(Step(tool: .remove(grow: 3), mask: Mask(width: w, height: h, fill: 255))); check(false, "volle Maske") } catch { check(same(e3.current, img), "volle Maske: verständlicher Fehler") }
+    let big = scene(6000, 4000, ball: (2500, 2000, 700)), e4 = Editor(big), t4 = Date()
+    try e4.apply(Step(tool: .remove(grow: 20), mask: disc(6000, 4000, 2500, 2000, 760)))
+    print(String(format: "  1500-px-Loch in 24 MP: %.1f s", Date().timeIntervalSince(t4)))
+    let spots = Mask(width: 6000, height: 4000); var rng = Random()
+    for _ in 0..<40 { Brush(radius: 12, softness: 0).dab(spots, 500 + rng.next() * 1500, 500 + rng.next() * 1500, erase: false) }
+    let t5 = Date(); try e4.apply(Step(tool: .remove(grow: 4), mask: spots)); print(String(format: "  40 Flecken: %.1f s", Date().timeIntervalSince(t5)))
+    let t6 = Date(); try e4.apply(Step(tool: .skin(s), mask: nil)); print(String(format: "  Haut, 24 MP: %.1f s", Date().timeIntervalSince(t6)))
+    let work = Work(); work.cancel(); let was = e4.current.copy()
+    do { try e4.apply(Step(tool: .skin(s), mask: nil), work: work); check(false, "Abbruch") } catch { check(same(was, e4.current) && e4.steps.count == 3, "Abbruch hinterlässt nichts") }
+}
+
+/// Gezeichnetes Porträt mit Flecken an bekannten Stellen.
+func portrait(_ size: Int, spots: [(x: Double, y: Double, r: Double)]) -> PixelImage {
+    let n = Double(size), space = CGColorSpace(name: CGColorSpace.sRGB)!
+    let ctx = CGContext(data: nil, width: size, height: size, bitsPerComponent: 8, bytesPerRow: size * 4, space: space, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+    ctx.translateBy(x: 0, y: n); ctx.scaleBy(x: n / 1000, y: -n / 1000)
+    func rgb(_ r: Double, _ g: Double, _ b: Double) -> CGColor { CGColor(srgbRed: r, green: g, blue: b, alpha: 1) }
+    func oval(_ x: Double, _ y: Double, _ w: Double, _ h: Double, _ c: CGColor) { ctx.setFillColor(c); ctx.fillEllipse(in: CGRect(x: x - w / 2, y: y - h / 2, width: w, height: h)) }
+    func shade(_ x: Double, _ y: Double, _ r: Double, _ a: Double, _ light: Bool = false) {
+        let v = light ? 1.0 : 0.25
+        let g = CGGradient(colorsSpace: space, colors: [CGColor(srgbRed: v, green: v * 0.75, blue: v * 0.6, alpha: a), CGColor(srgbRed: v, green: v * 0.75, blue: v * 0.6, alpha: 0)] as CFArray, locations: nil)!
+        ctx.drawRadialGradient(g, startCenter: CGPoint(x: x, y: y), startRadius: 0, endCenter: CGPoint(x: x, y: y), endRadius: r, options: []) }
+    ctx.setFillColor(rgb(0.45, 0.52, 0.60)); ctx.fill(CGRect(x: 0, y: 0, width: 1000, height: 1000))
+    oval(500, 1010, 820, 420, rgb(0.15, 0.2, 0.3))                                       // Schultern
+    ctx.setFillColor(rgb(0.72, 0.54, 0.44)); ctx.fill(CGRect(x: 415, y: 650, width: 170, height: 210))
+    oval(500, 395, 500, 610, rgb(0.17, 0.12, 0.09)); oval(268, 460, 50, 110, rgb(0.75, 0.55, 0.46)); oval(732, 460, 50, 110, rgb(0.75, 0.55, 0.46))
+    oval(500, 465, 440, 590, rgb(0.82, 0.64, 0.54))
+    shade(330, 500, 130, 0.12); shade(670, 500, 130, 0.12); shade(500, 300, 170, 0.12, true); shade(500, 720, 120, 0.10)
+    for x in [405.0, 595.0] {
+        shade(x, 425, 60, 0.35); oval(x, 430, 82, 36, rgb(0.93, 0.91, 0.89)); oval(x, 430, 36, 36, rgb(0.30, 0.20, 0.12)); oval(x, 430, 17, 17, rgb(0.03, 0.03, 0.03)); oval(x + 6, 424, 7, 7, rgb(1, 1, 1))
+        ctx.setStrokeColor(rgb(0.2, 0.12, 0.09)); ctx.setLineWidth(5); ctx.addArc(center: CGPoint(x: x, y: 462), radius: 52, startAngle: -2.45, endAngle: -0.69, clockwise: false); ctx.strokePath()
+        ctx.setLineWidth(14); ctx.addArc(center: CGPoint(x: x, y: 460), radius: 88, startAngle: -2.15, endAngle: -0.99, clockwise: false); ctx.strokePath()
+    }
+    shade(462, 500, 45, 0.22); shade(538, 500, 45, 0.22); shade(500, 500, 30, 0.25, true); shade(500, 575, 60, 0.28)
+    oval(480, 572, 20, 11, rgb(0.30, 0.16, 0.13)); oval(520, 572, 20, 11, rgb(0.30, 0.16, 0.13))
+    oval(500, 655, 150, 48, rgb(0.72, 0.36, 0.34)); ctx.setStrokeColor(rgb(0.35, 0.14, 0.13)); ctx.setLineWidth(4); ctx.move(to: CGPoint(x: 428, y: 653)); ctx.addQuadCurve(to: CGPoint(x: 572, y: 653), control: CGPoint(x: 500, y: 664)); ctx.strokePath()
+    for (i, s) in spots.enumerated() {                                                   // abwechselnd rot und braun
+        let c: [Double] = i % 2 == 0 ? [0.70, 0.36, 0.31] : [0.42, 0.27, 0.20]
+        let g = CGGradient(colorsSpace: space, colors: [CGColor(srgbRed: c[0], green: c[1], blue: c[2], alpha: 0.9), CGColor(srgbRed: c[0], green: c[1], blue: c[2], alpha: 0.75), CGColor(srgbRed: c[0], green: c[1], blue: c[2], alpha: 0)] as CFArray, locations: [0, 0.6, 1])!
+        ctx.drawRadialGradient(g, startCenter: CGPoint(x: s.x, y: s.y), startRadius: 0, endCenter: CGPoint(x: s.x, y: s.y), endRadius: s.r, options: []) }
+    let url = tmp.appendingPathComponent("p.tiff"), d = CGImageDestinationCreateWithURL(url as CFURL, UTType.tiff.identifier as CFString, 1, nil)!
+    CGImageDestinationAddImage(d, ctx.makeImage()!, nil); CGImageDestinationFinalize(d)
+    let img = try! PixelImage.load(url); img.bits = 16
+    let noise = Plane(size, size); var rng = Random(); for i in 0..<noise.count { noise.p[i] = Float(rng.normal()) }
+    let pore = Filters.gauss(noise, 0.7), blotch = Filters.gauss(noise, Float(n / 90))
+    for i in 0..<noise.count { for c in 0..<3 { let v = Double(img.data[i * 3 + c]) / 65535 * (1 + Double(pore.p[i]) * 0.03 + Double(blotch.p[i]) * [0.15, 0.3, 0.35][c] * n / 1000); img.data[i * 3 + c] = UInt16(min(1, max(0, v)) * 65535) } }
+    return img
+}
+
+func auto() throws {
+    print("Automatik")
+    let spots: [(x: Double, y: Double, r: Double)] = [(340, 540, 9), (655, 545, 8), (470, 265, 7), (560, 310, 10), (385, 640, 7), (625, 640, 9), (500, 735, 8), (350, 350, 6)]
+    for size in [1000, 3200] {
+        let img = portrait(size, spots: spots), k = Double(size) / 1000, t = Date()
+        if size == 1000 { try img.save(shots.appendingPathComponent("auto_vorher.png"), type: .png) }
+        let a = try Analysis(img, work: Work())
+        for level in [0.2, 0.5, 0.9] {
+            let found = try a.spots(sensitivity: level, within: nil, work: Work())
+            let hits = spots.filter { s in found.contains { hypot($0.x - s.x * k, $0.y - s.y * k) < s.r * k } }.count
+            let wrong = found.filter { f in !spots.contains { hypot(f.x - $0.x * k, f.y - $0.y * k) < $0.r * k * 1.5 } }
+            print("  \(size) px, Gesichter \(a.faces.count), Empfindlichkeit \(Int(level * 100)): \(hits)/\(spots.count) gefunden, \(wrong.count) falsch", wrong.prefix(6).map { "(\(Int($0.x / k)),\(Int($0.y / k)) r\(Int($0.radius / k)))" }.joined(separator: " "))
+            if level == 0.5 { check(hits >= 7 && wrong.count <= 1, "Flecken gefunden, Augen, Mund und Nase verschont") }
+        }
+        print(String(format: "  Analyse %.1f s", Date().timeIntervalSince(t)))
+        let settings = a.skinSettings(); print("  Regler:", settings.map { "Deckkraft \($0.opacity), Glättung \($0.smooth), Radius \($0.radius)" } ?? "keine Haut")
+        check(settings != nil, "Regler ermittelt")
+        let m = a.portraitMask(within: nil)
+        print("  Gesichter", a.faces, "Hautpixel", (0..<a.skin.count).filter { a.skin.p[$0] > 0.6 }.count, "von", a.skin.count, "Maskenmittel", (0..<m.count).reduce(0) { $0 + Int(m.data[$1]) } / m.count)
+        if !a.faces.isEmpty { check(m.row(Int(430 * k))[Int(405 * k)] < 30 && m.row(Int(655 * k))[Int(500 * k)] < 30, "Augen und Lippen geschützt") }
+        if size == 1000, let settings {
+            let e = Editor(img); try e.apply(Step(tool: .remove(grow: 4), mask: a.mask(for: try a.spots(sensitivity: 0.5, within: nil, work: Work()))))
+            try e.apply(Step(tool: .skin(settings), mask: m)); try e.current.save(shots.appendingPathComponent("auto_nachher.png"), type: .png)
+        }
+    }
+    let ca = try Analysis(portrait(1000, spots: []), work: Work()); print("  ohne Flecken: Gesichter \(ca.faces.count)"); let clean = try ca.spots(sensitivity: 0.5, within: nil, work: Work())
+    check(clean.count <= 1, "reines Gesicht: \(clean.count) Fehlalarme")
+    // Himmel mit Sensorstaub, Mauer ohne Flecken
+    let sky = PixelImage(width: 2400, height: 1600, colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!); var rng = Random()
+    let dust = [(300, 400), (1200, 300), (2000, 900), (900, 1300)]
+    for y in 0..<1600 { for x in 0..<2400 { var f = 1.0; for d in dust { let q = hypot(Double(x - d.0), Double(y - d.1)) / 14; f -= 0.12 * exp(-q * q) }
+        for c in 0..<3 { sky.at(x, y)[c] = UInt16(min(1, ([0.35, 0.55, 0.85][c] + Double(y) / 8000) * f + rng.normal() * 0.006) * 65535) } } }
+    let d = try Analysis(sky, work: Work()).spots(sensitivity: 0.5, within: nil, work: Work())
+    check(dust.allSatisfy { p in d.contains { hypot($0.x - Double(p.0), $0.y - Double(p.1)) < 14 } } && d.count == 4, "Sensorstaub: \(d.count) von 4")
+    let area = Mask(width: 2400, height: 1600); for y in 0..<800 { memset(area.row(y), 255, 800) }
+    check(try Analysis(sky, work: Work()).spots(sensitivity: 0.5, within: area, work: Work()).count == 1, "Maske begrenzt die Suche")
+    let wallImage = PixelImage(width: 1500, height: 1000, colorSpace: sky.colorSpace), full = scene(3000, 1000, ball: nil)
+    for y in 0..<1000 { memcpy(wallImage.at(0, y), full.at(0, y), 1500 * 6) }
+    let w = try Analysis(wallImage, work: Work()), ws = try w.spots(sensitivity: 0.5, within: nil, work: Work()); check(ws.isEmpty, "Mauer ohne Fehlalarm (\(ws.count)) \(ws.prefix(4))"); check(w.skinSettings() == nil, "Mauer ist keine Haut")
+}
+
+@MainActor func ui() throws {
+    print("Oberfläche")
+    let app = NSApplication.shared; app.setActivationPolicy(.accessory); app.appearance = NSAppearance(named: .darkAqua)
+    let model = EditorModel(); Language.shared.choose("de", store: false)
+    let window = MainWindow(contentRect: NSRect(x: 0, y: 0, width: 1320, height: 840), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+    window.contentViewController = NSHostingController(rootView: ContentView(model: model)); window.setContentSize(NSSize(width: 1320, height: 840)); window.orderFront(nil)
+    func pump(_ s: Double = 0.3) { RunLoop.main.run(until: Date().addingTimeInterval(s)) }
+    func wait() { pump(0.05); let end = Date().addingTimeInterval(90); while model.busy != nil && Date() < end { pump(0.05) }; pump() }
+    func canvas(_ v: NSView) -> CanvasNSView? { (v as? CanvasNSView) ?? v.subviews.lazy.compactMap(canvas).first }
+    func shot(_ name: String) {
+        pump(); let v = window.contentView!, rep = v.bitmapImageRepForCachingDisplay(in: v.bounds)!
+        v.cacheDisplay(in: v.bounds, to: rep); try? rep.representation(using: .png, properties: [:])!.write(to: shots.appendingPathComponent(name)) }
+    pump(); shot("app_0_leer.png")
+    let url = tmp.appendingPathComponent("wand.tiff"); try scene(1500, 1000, ball: (330, 420, 80)).save(url, type: .tiff)
+    model.open(url); wait()
+    check(model.editor != nil && !model.canApply, "Bild geöffnet")
+    let c = canvas(window.contentView!)!
+    // Klick auf den Ball: Bildkoordinate in Fensterkoordinate umrechnen
+    let a = c.toImage(.zero), b = c.toImage(CGPoint(x: 100, y: 100)), k = 100 / (b.x - a.x)
+    let p = c.convert(CGPoint(x: (330 - a.x) * k, y: (420 - a.y) * k), to: nil)
+    func mouse(_ t: NSEvent.EventType, _ p: CGPoint) -> NSEvent { NSEvent.mouseEvent(with: t, location: p, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)! }
+    model.brush.radius = 92; model.brush.softness = 0.2
+    c.mouseDown(with: mouse(.leftMouseDown, p)); c.mouseDragged(with: mouse(.leftMouseDragged, CGPoint(x: p.x + 3, y: p.y))); c.mouseUp(with: mouse(.leftMouseUp, p))
+    check(model.mask.row(420)[330] == 255 && model.hasMask, "Pinsel trifft"); shot("app_1_maske.png")
+    model.undo(); check(!model.hasMask, "Strich zurückgenommen")
+    c.mouseDown(with: mouse(.leftMouseDown, p)); c.mouseUp(with: mouse(.leftMouseUp, p))
+    model.runTool(); wait(); check(model.stepCount == 1 && !model.hasMask, "Entfernt"); shot("app_2_entfernt.png")
+    model.skinTool = true; model.runTool(); wait(); check(model.stepCount == 2 && model.isLive, "Haut retuschiert")
+    model.skin.opacity = 100; model.skin.smooth = 70; model.skinAdjusted(); wait(); check(model.stepCount == 2, "Regler wirken auf denselben Schritt")
+    model.viewMode = .split; shot("app_3_geteilt.png")
+    model.undo(); model.undo(); check(model.stepCount == 0 && same(model.editor!.current, model.editor!.original), "Alles zurück")
+    let face = tmp.appendingPathComponent("gesicht.png"); try portrait(1000, spots: [(340, 540, 9), (655, 545, 8), (560, 310, 10)]).save(face, type: .png)
+    model.open(face); wait(); model.skinTool = false
+    model.autoRemove(markOnly: true); wait(); check(model.hasMask && model.stepCount == 0 && model.notice != nil, "Nur markieren: \(model.notice ?? "-")")
+    model.undo(); check(!model.hasMask, "Markierung rückgängig")
+    model.autoRemove(markOnly: false); wait(); check(model.stepCount == 1 && !model.hasMask, "Automatisch entfernt: \(model.notice ?? "-")")
+    model.skinTool = true; model.autoSkin(); wait(); check(model.stepCount == 2 && model.isLive, "Automatisch retuschiert: \(model.notice ?? "-")")
+    model.skin.opacity = 20; model.skinAdjusted(); wait(); check(model.stepCount == 2, "Regler wirken nach der Automatik weiter")
+    model.undo(); model.undo(); check(same(model.editor!.current, model.editor!.original), "Automatik vollständig rückgängig")
+    print("Zurücksetzen und Live-Regler")
+    model.skinTool = false
+    c.mouseDown(with: mouse(.leftMouseDown, p)); c.mouseUp(with: mouse(.leftMouseUp, p)); check(model.hasMask && model.canReset, "Maske gemalt")
+    model.reset(); check(!model.hasMask && model.notice != nil, "Nur Maske zurückgesetzt"); model.undo(); check(model.hasMask, "und zurückgeholt")
+    model.replaceMask(nil, undoable: false)
+    model.autoRemove(markOnly: false); wait(); model.skinTool = true; model.autoSkin(); wait()
+    let done = model.editor!.current.copy(), kept = model.skin
+    c.mouseDown(with: mouse(.leftMouseDown, p)); c.mouseUp(with: mouse(.leftMouseUp, p))
+    model.reset(); check(model.stepCount == 0 && !model.hasMask && same(model.editor!.current, model.editor!.original), "Zurück zum Original")
+    check(!model.canApply && !model.canReset && model.confirmDiscard(), "Nichts mehr zu sichern oder zu verwerfen")
+    model.undo(); check(model.stepCount == 2 && model.hasMask && model.skin == kept && same(model.editor!.current, done), "Rückgängig holt Bild, Maske und Regler zurück")
+    model.replaceMask(nil, undoable: false); model.undo(); check(model.stepCount == 1, "Verlauf davor bleibt erhalten")
+    model.redo(); check(model.stepCount == 2, "Wiederholen")
+    model.undo(); model.undo(); model.autoSkin(); wait()
+    for v in stride(from: 80.0, through: 30, by: -5) { model.skin.opacity = v; pump(0.01) }     // Regler ziehen
+    check(model.ready, "Regler sperren die Bedienung nicht"); wait()
+    var expect = SkinSettings(); if case .skin(let s) = model.editor!.steps[0].tool { expect = s }
+    check(model.stepCount == 1 && expect.opacity == 30, "Vorschau endet beim letzten Reglerwert")
+    model.skin.opacity = 60; model.undo(); wait(); check(model.stepCount == 0, "Rückgängig während der Vorschau")
+
+    print("Bewegung")
+    var spring = Spring(0); spring.target = 100; var top = 0.0, time = 0.0
+    while !spring.settled(0.1), time < 3 { spring.step(1 / 60); top = max(top, spring.value); time += 1 / 60 }
+    check(top <= 100.5 && time < 0.8, String(format: "Feder ohne Überschwingen (%.2f s)", time))
+    let q0 = c.toImage(CGPoint(x: 300, y: 300)); c.zoom(by: 3, at: CGPoint(x: 300, y: 300)); let q1 = c.toImage(CGPoint(x: 300, y: 300))
+    check(hypot(q0.x - q1.x, q0.y - q1.y) < 0.01, "Zoom hält den Punkt unter dem Zeiger")
+    c.fit(animated: true); pump(0.08); c.zoom(by: 1.2, at: CGPoint(x: 300, y: 300)); pump(0.1); let z1 = model.zoomPercent; pump(0.3)
+    check(abs(z1 - model.zoomPercent) < 0.01, "Laufende Bewegung lässt sich unterbrechen")
+    model.viewMode = .split; pump(0.8); c.fit(animated: false)
+
+    print("Titelleiste")
+    let small = window.frame, free = window.screen!.visibleFrame
+    func double(_ x: CGFloat) { let q = CGPoint(x: x, y: window.frame.height - 14)
+        window.sendEvent(NSEvent.mouseEvent(with: .leftMouseDown, location: q, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 2, pressure: 1)!); pump(0.6) }
+    double(300); check(window.frame.width >= free.width - 2 && window.frame.height >= free.height - 2, "Doppelklick maximiert")
+    double(300); check(abs(window.frame.width - small.width) < 2 && abs(window.frame.height - small.height) < 2, "Zweiter Doppelklick stellt zurück")
+    print("Erscheinungsbild und Pinsel")
+    model.viewMode = .after; pump(0.6)
+    func level() -> CGFloat { c.layer?.backgroundColor?.components?.first ?? -1 }
+    app.appearance = NSAppearance(named: .aqua); pump(0.5); let bright = level()
+    app.appearance = NSAppearance(named: .darkAqua); pump(0.5); let dark = level()
+    check(bright > 0.8 && dark < 0.2, "Hell und Dunkel wechseln im laufenden Betrieb")
+    model.skinTool = false; let e2 = c.convert(CGPoint(x: 330, y: 330), to: nil), e3 = c.convert(CGPoint(x: 460, y: 380), to: nil)
+    c.mouseDown(with: mouse(.leftMouseDown, e2)); c.mouseDragged(with: mouse(.leftMouseDragged, e3)); c.mouseUp(with: mouse(.leftMouseUp, e3))
+    c.mouseMoved(with: mouse(.mouseMoved, c.convert(CGPoint(x: 520, y: 260), to: nil)))
+    shot("dunkel_maske.png"); Language.shared.choose("en", store: false); shot("dunkel_maske_en.png"); Language.shared.choose("de", store: false); app.appearance = NSAppearance(named: .aqua); shot("hell_maske.png"); app.appearance = NSAppearance(named: .darkAqua); model.replaceMask(nil)
+    print("Sprachen")
+    for (i, l) in Language.all.enumerated() {
+        Language.shared.choose(l.code, store: false); check(Language.shared.index == i, l.name)
+        model.skinTool = false; shot("lang_\(l.code)_a.png"); model.skinTool = true; shot("lang_\(l.code)_b.png")
+    }
+    check(Language.match(["pt-BR", "fr-CA"]) == 2 && Language.match(["ja-JP"]) == 1, "Unbekannte Sprache: nächste Wahl, sonst Englisch")
+    Language.shared.choose("de", store: false)
+    app.appearance = NSAppearance(named: .aqua); model.viewMode = .after; shot("hell.png"); app.appearance = NSAppearance(named: .darkAqua)
+    // 46 MP: Zeichentempo
+    let huge = scene(8192, 5600, ball: nil), r = Renderer(before: Pyramid(huge), after: Pyramid(huge), mask: Mask(width: 8192, height: 5600, fill: 128), selection: nil, colorSpace: huge.colorSpace)
+    let t = Date(); for _ in 0..<20 { _ = r.render(width: 2400, height: 1500, scale: 0.29, originX: 0, originY: 0, split: 900, showMask: true) }
+    print(String(format: "  46 MP zeichnen (Retina-Fenster): %.1f ms", Date().timeIntervalSince(t) * 50))
+}
+
+@main enum Tests {
+    @MainActor static func main() {
+        try? FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        do { if ProcessInfo.processInfo.environment["LAIR_ONLY_AUTO"] == nil { try core(); try ui() }; try auto() } catch { print("  FAIL Ausnahme:", error); failures += 1 }
+        print(failures == 0 ? "\nALLE TESTS OK" : "\n\(failures) FEHLER")
+        try? FileManager.default.removeItem(at: tmp); exit(failures == 0 ? 0 : 1)
+    }
+}
