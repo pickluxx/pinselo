@@ -6,7 +6,13 @@
 
 **Version 1.0.0** · [Download](https://github.com/pickluxx/pinselo/releases/latest) · [Problem melden](https://github.com/pickluxx/pinselo/issues)
 
-![Pinselo mit einer markierten Stelle](docs/screenshot-de.png)
+![Porträt-Retusche in der geteilten Ansicht](docs/portrait-de.jpg)
+
+| Flecken automatisch finden | Dodge & Burn |
+|---|---|
+| ![Von der Automatik markierte Flecken](docs/remove-de.jpg) | ![Dodge & Burn nach der Automatik](docs/dodge-burn-de.jpg) |
+
+*Die Personen auf den Bildschirmfotos sind KI-generiert.*
 
 Mac-App zum Entfernen von Objekten und zum Retuschieren von Haut. Alles rechnet auf dem eigenen
 Mac, deine Bilder verlassen ihn nie. Die App ist in Swift geschrieben und nutzt nur Apple-Frameworks.

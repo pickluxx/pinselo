@@ -8,7 +8,13 @@ Remove objects and retouch skin on your Mac. Everything runs locally and your im
 
 **Version 1.0.0** · [Download](https://github.com/pickluxx/pinselo/releases/latest) · [Report a problem](https://github.com/pickluxx/pinselo/issues)
 
-![Pinselo with a marked area](docs/screenshot-en.png)
+![Portrait retouching with the before and after view](docs/portrait-en.jpg)
+
+| Find blemishes automatically | Dodge & Burn |
+|---|---|
+| ![Blemishes marked by the automatic mode](docs/remove-en.jpg) | ![Dodge & Burn after the automatic mode](docs/dodge-burn-en.jpg) |
+
+*The people in the screenshots are AI-generated.*
 
 ## Install
 
