@@ -124,98 +124,105 @@ final class LamaModel {
     }
 }
 
-/// Findet Glanz auf der Haut: heller und farbloser als die Haut ringsum. Der Vergleichston stammt nur aus
-/// matter Haut der Umgebung und wird in kleiner Auflösung berechnet, die Struktur bleibt vom Original.
+/// Glanz auf der Haut: heller und blasser als die Umgebung. Der Ton für die Glanzstelle wird vom matten Rand nach
+/// innen aufgefüllt. So schließt er ohne Kante an, und weder Haare noch Schatten verfälschen ihn.
 final class Gloss {
-    private let scale: Double, tone: [Plane], near: Plane
-    private var broad: [Plane] = []                 // Änderung für breite Glanzflächen, in kleiner Auflösung
+    private let scale: Double
+    private var delta: [Plane] = []                 // Farbänderung bei voller Stärke, in kleiner Auflösung
 
     init(_ image: PixelImage) {
-        let rgb = Analysis.shrink(image, to: 1200), (R, G, B) = (rgb[0].p, rgb[1].p, rgb[2].p)
-        scale = Double(image.width) / Double(rgb[0].width)
-        let luma = rgb[0].map { 0.299 * R[$0] + 0.587 * G[$0] + 0.114 * B[$0] }
+        let rgb = Analysis.shrink(image, to: 1200), n = rgb[0].count, (w, h) = (rgb[0].width, rgb[0].height)
+        scale = Double(image.width) / Double(w)
+        func light(_ v: [Plane]) -> Plane { v[0].map { 0.299 * v[0].p[$0] + 0.587 * v[1].p[$0] + 0.114 * v[2].p[$0] } }
+        let sharp = light(rgb), soft = rgb.map { Filters.gauss($0, 1.5) }, luma = light(soft)
         let skin = luma.map { i -> Float in
-            let cr = (R[i] - luma.p[i]) * 0.713 + 0.5, cb = (B[i] - luma.p[i]) * 0.564 + 0.5
+            let cr = (soft[0].p[i] - luma.p[i]) * 0.713 + 0.5, cb = (soft[2].p[i] - luma.p[i]) * 0.564 + 0.5
             let d = (pow((cr - 0.6) / 0.095, 2) + pow((cb - 0.4) / 0.115, 2)).squareRoot()
             return min(1, max(0, (1.25 - d) / 0.5)) * min(1, luma.p[i] / 0.15)
         }
-        // Der Vergleichsbereich folgt der Größe der Hautfläche, damit auch breite Glanzstellen hineinpassen.
-        let size = (0..<skin.count).reduce(Float(0)) { $0 + skin.p[$1] }.squareRoot()
-        let sigma = min(105, max(5, size * 0.13))
-        func average(_ v: Plane, _ w: Plane) -> Plane {
-            let a = Filters.gauss(v.map { v.p[$0] * w.p[$0] }, sigma), b = Filters.gauss(w, sigma)
+        delta = rgb.map { _ in Plane(w, h) }
+        let sure = (0..<n).filter { skin.p[$0] > 0.6 && luma.p[$0] > 0.2 }
+        guard sure.count > 100 else { return }
+        let values = sure.map { luma.p[$0] }.sorted(), middle = values[values.count / 2]
+        let sigma = min(105, max(5, Float(sure.count).squareRoot() * 0.13))
+        func average(_ v: Plane, _ weight: Plane, _ s: Float) -> Plane {
+            let a = Filters.gauss(v.map { v.p[$0] * weight.p[$0] }, s), b = Filters.gauss(weight, s)
             return a.map { a.p[$0] / max(1e-4, b.p[$0]) }
         }
-        // Ausgangspunkt ist die mittlere Haut des Bildes, danach der Ton der Umgebung. Helle Stellen (Glanz) und
-        // dunkle (Haare, Brauen, Schatten) zählen kaum, sonst wandert der Vergleichston weg.
-        let values = (0..<skin.count).filter { skin.p[$0] > 0.6 }.map { luma.p[$0] }.sorted()
-        let middle = values.isEmpty ? 0.5 : values[values.count / 2]
-        var matte = skin.map { skin.p[$0] * (abs(luma.p[$0] / middle - 1) < 0.2 ? 1 : 0.02) }
-        for _ in 0..<2 {
-            let mean = average(luma, matte)
-            matte = skin.map { i in let q = luma.p[i] / max(0.02, mean.p[i]); return skin.p[i] * (q > 0.86 && q < 1.08 ? 1 : 0.02) }
-        }
-        tone = rgb.map { average($0, matte) }
-        // Weißer Glanz hat keine Hautfarbe mehr. Von Haut umschlossene Löcher zählen deshalb mit, Flächen daneben nicht.
+        // Haare: feine, starke Helligkeitssprünge.
+        let mean = Filters.box(sharp, 2), square = Filters.box(sharp.map { sharp.p[$0] * sharp.p[$0] }, 2)
+        let hair = Filters.gauss(mean.map { min(1, max(0, (max(0, square.p[$0] - mean.p[$0] * mean.p[$0]).squareRoot() - 0.035) / 0.03)) }, 2)
+        let plain = skin.map { skin.p[$0] * (1 - hair.p[$0]) * (abs(luma.p[$0] / middle - 1) < 0.25 ? 1 : 0.02) }
+        let level = average(luma, plain, sigma)
+        let color = luma.map { (soft[0].p[$0] - soft[2].p[$0]) / max(0.05, luma.p[$0]) }, usual = average(color, plain, sigma)
+        // Weißer Glanz hat keine Hautfarbe mehr. Von Haut umschlossene Löcher zählen mit, Flächen daneben nicht.
         let r = max(2, Int(sigma * 0.8)), wide = Filters.maximum(skin, r), shrunk = Filters.maximum(wide.map { 1 - wide.p[$0] }, r)
-        near = Filters.gauss(shrunk.map { min(1, max(0, (1 - shrunk.p[$0] - 0.3) / 0.4)) }, 1.5)
-        // Auf leicht geglätteten Farben rechnen: Die Poren bleiben vollständig erhalten.
-        let soft = rgb.map { Filters.gauss($0, 2) }, out = rgb.map { _ in Plane(luma.width, luma.height) }
-        for i in 0..<luma.count where near.p[i] > 0 {
-            let c = Gloss.dull((soft[0].p[i], soft[1].p[i], soft[2].p[i]), (tone[0].p[i], tone[1].p[i], tone[2].p[i]), near.p[i], from: 0)
-            out[0].p[i] = c.0; out[1].p[i] = c.1; out[2].p[i] = c.2
+        let found = luma.map { i -> Float in
+            let pale = min(1, max(0, 0.95 - color.p[i] / max(0.05, usual.p[i])) * 4), bright = min(1, max(0, (luma.p[i] / max(0.05, level.p[i]) - 1.02) / 0.08))
+            return pale * bright * min(1, max(0, (0.7 - shrunk.p[i]) / 0.4)) * (1 - hair.p[i])
         }
-        broad = out
+        // Etwas größer als die Fundstelle, damit der Rand wirklich matt ist.
+        let area = Filters.gauss(Filters.maximum(found, max(2, Int(sigma * 0.12))), max(1.5, sigma * 0.08))
+        let weight = luma.map { i -> Float in
+            let q = luma.p[i] / max(0.05, level.p[i])
+            // Blasse Haut ist selbst noch Glanz und taugt nicht als Vorbild.
+            let warm = min(1, max(0.02, (color.p[i] / max(0.05, usual.p[i]) - 0.65) / 0.2))
+            return warm * skin.p[i] * (1 - hair.p[i]) * pow(1 - min(1, area.p[i]), 4) * (q > 0.82 && q < 1.35 ? 1 : 0)
+        }
+        let fill = soft.map { Filters.gauss(Gloss.fill($0, weight), max(1, sigma * 0.06)) }, target = light(fill)
+        for i in 0..<n where area.p[i] > 0.004 {
+            let k = min(1, area.p[i]) * 0.85 * min(1, max(0, (luma.p[i] - target.p[i]) / 0.03))       // nur abdunkeln, Rest an Licht lassen
+            for c in 0..<3 { delta[c].p[i] = (fill[c].p[i] - soft[c].p[i]) * k }
+        }
     }
 
-    /// Mittlere Aufhellung durch Glanz, bezogen auf die Fläche, in der `counts` zutrifft (Bildkoordinaten).
-    func amount(_ image: PixelImage, where counts: (Int, Int) -> Bool) -> Double {
-        let step = max(1, Int(scale.rounded())), w = image.width / step, h = image.height / step
-        guard w > 0, h > 0 else { return 0 }
-        var sum = 0.0, n = 0.0
-        for y in 0..<h { for x in 0..<w where counts(x * step, y * step) {
-            let p = image.at(x * step, y * step), c = change((Float(p[0]) / 65535, Float(p[1]) / 65535, Float(p[2]) / 65535), x * step, y * step)
-            sum -= Double(0.299 * c.0 + 0.587 * c.1 + 0.114 * c.2); n += 1
+    /// Füllt Stellen ohne Gewicht weich aus ihrer Umgebung (Mitteln in halbierten Stufen und zurück).
+    private static func fill(_ v: Plane, _ weight: Plane) -> Plane {
+        guard min(v.width, v.height) > 2 else {
+            var a: Float = 0, b: Float = 1e-6
+            for i in 0..<v.count { a += v.p[i] * weight.p[i]; b += weight.p[i] }
+            let m = a / b
+            return v.map { _ in m }
+        }
+        let w = (v.width + 1) / 2, h = (v.height + 1) / 2, half = Plane(w, h), sum = Plane(w, h)
+        for y in 0..<v.height { for x in 0..<v.width {
+            let i = y * v.width + x, o = y / 2 * w + x / 2
+            half.p[o] += v.p[i] * weight.p[i]; sum.p[o] += weight.p[i]
         } }
-        return n > 0 ? sum / n : 0
+        for i in 0..<half.count { half.p[i] /= max(1e-6, sum.p[i]); sum.p[i] = min(1, sum.p[i]) }
+        let coarse = fill(half, sum)
+        return v.map { i in
+            let own = min(1, weight.p[i])
+            return own >= 1 ? v.p[i] : v.p[i] * own + sample(coarse, (Double(i % v.width) + 0.5) / 2 - 0.5, (Double(i / v.width) + 0.5) / 2 - 0.5) * (1 - own)
+        }
     }
 
-    private func sample(_ p: Plane, _ x: Int, _ y: Int) -> Float {
-        let u = min(max((Double(x) + 0.5) / scale - 0.5, 0), Double(p.width - 1)), v = min(max((Double(y) + 0.5) / scale - 0.5, 0), Double(p.height - 1))
+    private static func sample(_ p: Plane, _ x: Double, _ y: Double) -> Float {
+        let u = min(max(x, 0), Double(p.width - 1)), v = min(max(y, 0), Double(p.height - 1))
         let i = Int(u), j = Int(v), i1 = min(i + 1, p.width - 1), j1 = min(j + 1, p.height - 1), fx = Float(u - Double(i)), fy = Float(v - Double(j))
         let a = p.p[j * p.width + i] * (1 - fx) + p.p[j * p.width + i1] * fx, b = p.p[j1 * p.width + i] * (1 - fx) + p.p[j1 * p.width + i1] * fx
         return a * (1 - fy) + b * fy
     }
 
-    /// Staucht, was über dem Hautton liegt, und gibt ihm dessen Farbe. Die Kurve steigt durchgehend: Hellere
-    /// Stellen bleiben heller als ihr Rand, sonst entstünden Ringe.
-    private static func dull(_ v: (Float, Float, Float), _ t: (Float, Float, Float), _ close: Float, from start: Float) -> (Float, Float, Float) {
-        let level = 0.299 * t.0 + 0.587 * t.1 + 0.114 * t.2, l = 0.299 * v.0 + 0.587 * v.1 + 0.114 * v.2
-        let base = level * 1.02 + start, over = l - base
-        if over <= 0 || level < 0.08 { return (0, 0, 0) }
-        let color = (v.0 - v.2) / max(l, 0.05), usual = max(0.05, (t.0 - t.2) / level)
-        let pale = min(1, max(0, 0.96 - color / usual) * 4)     // Glanz ist weißlich, hell beleuchtete Haut behält ihre Farbe
-        let k = close * pale * min(1, over / 0.015), f = (base + 0.035 * over / (0.035 + over)) / level
-        return ((t.0 * f - v.0) * k, (t.1 * f - v.1) * k, (t.2 * f - v.2) * k)
-    }
-
-    private func change(_ v: (Float, Float, Float), _ x: Int, _ y: Int) -> (Float, Float, Float) {
-        let close = sample(near, x, y)
-        if close <= 0 { return (0, 0, 0) }
-        let d = (sample(broad[0], x, y), sample(broad[1], x, y), sample(broad[2], x, y))
-        // Feine Lichtpunkte, die nach dem Abdunkeln der Fläche noch herausstechen.
-        let e = Gloss.dull((v.0 + d.0, v.1 + d.1, v.2 + d.2), (sample(tone[0], x, y), sample(tone[1], x, y), sample(tone[2], x, y)), close, from: 0.09)
-        return (d.0 + e.0, d.1 + e.1, d.2 + e.2)
-    }
-
-    /// Farbänderung je Kanal bei voller Stärke für den Bildausschnitt.
-    func correction(_ base: [Plane], _ area: Region) -> [Plane] {
-        let out = base.map { _ in Plane(area.width, area.height) }
-        for y in 0..<area.height { for x in 0..<area.width {
-            let i = y * area.width + x, c = change((base[0].p[i], base[1].p[i], base[2].p[i]), area.x0 + x, area.y0 + y)
-            out[0].p[i] = c.0; out[1].p[i] = c.1; out[2].p[i] = c.2
+    /// Mittlere Aufhellung durch Glanz in der Fläche, für die `counts` zutrifft (Bildkoordinaten).
+    func amount(where counts: (Int, Int) -> Bool) -> Double {
+        var sum = 0.0, n = 0.0
+        for y in 0..<delta[0].height { for x in 0..<delta[0].width where counts(Int(Double(x) * scale), Int(Double(y) * scale)) {
+            let i = y * delta[0].width + x
+            sum -= Double(0.299 * delta[0].p[i] + 0.587 * delta[1].p[i] + 0.114 * delta[2].p[i]); n += 1
         } }
-        return out
+        return n > 0 ? sum / n : 0
+    }
+
+    /// Farbänderung je Kanal bei voller Stärke für den Bildausschnitt. Poren und Fältchen bleiben unverändert.
+    func correction(_ area: Region) -> [Plane] {
+        delta.map { d in
+            let out = Plane(area.width, area.height)
+            for y in 0..<area.height { for x in 0..<area.width {
+                out.p[y * area.width + x] = Gloss.sample(d, (Double(area.x0 + x) + 0.5) / scale - 0.5, (Double(area.y0 + y) + 0.5) / scale - 0.5)
+            } }
+            return out
+        }
     }
 }
 
@@ -496,7 +503,7 @@ enum Engine {
                         }, feather)
                     } else { weight = luma.map { _ in 1 } }
 
-                    let shine = gloss?.correction(base, o)
+                    let shine = gloss?.correction(o)
                     for c in 0..<3 {
                         let b = base[c].p, meanC = Filters.box(base[c], r)
                         let cross = Filters.box(luma.map { luma.p[$0] * b[$0] }, r)

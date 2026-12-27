@@ -6,7 +6,7 @@
 
 Remove objects and retouch skin on your Mac. Everything runs locally: the app makes no network connections.
 
-> **Beta 0.1.0-beta.5**. Please work on copies of your photos.
+> **Beta 0.1.0-beta.6**. Please work on copies of your photos.
 
 ![Pinselo with a marked area](docs/screenshot-en.png)
 
@@ -14,7 +14,7 @@ Remove objects and retouch skin on your Mac. Everything runs locally: the app ma
 
 Requires a Mac with Apple silicon and macOS 13 or later. Tested on macOS 27 only so far.
 
-1. Download `Pinselo-0.1.0-beta.5.dmg` from [Releases](https://github.com/pickluxx/pinselo/releases) and open it.
+1. Download `Pinselo-0.1.0-beta.6.dmg` from [Releases](https://github.com/pickluxx/pinselo/releases) and open it.
 2. Drag **Pinselo** to **Applications**.
 
 macOS blocks the first launch because the app is not notarized by Apple. Allow it under

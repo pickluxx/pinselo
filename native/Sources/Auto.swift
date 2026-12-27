@@ -260,11 +260,11 @@ final class Analysis {
         let unrest = Double(values[values.count / 2])
         var s = SkinSettings()
         s.radius = min(120, max(3, unit * 0.022 * scale)).rounded()
-        s.smooth = min(80, max(30, 30 + (unrest - 0.004) / 0.016 * 50)).rounded()
-        s.opacity = min(85, max(60, 60 + (unrest - 0.004) / 0.016 * 25)).rounded()
+        s.smooth = min(55, max(30, 30 + (unrest - 0.004) / 0.016 * 25)).rounded()
+        s.opacity = min(70, max(60, 60 + (unrest - 0.004) / 0.016 * 10)).rounded()
         s.texture = 100
         s.skinOnly = true
-        let shine = Gloss(image).amount(image) { [self] x, y in
+        let shine = Gloss(image).amount { [self] x, y in
             let i = min(height - 1, Int(Double(y) / scale)) * width + min(width - 1, Int(Double(x) / scale))
             return protected.data[i] == 0
         }
@@ -302,7 +302,9 @@ final class Analysis {
             let edge = pow(max(0, 1 - soft.p[i]), 2) * (hole.p[i] > 0 && soft.p[i] > 0.97 ? 0 : 1), d = log(max(0.02, wide.p[i]) / max(0.02, near.p[i]))
             switch kind {
             case .even: return d / (1 + pow(d / 0.2, 2)) * edge        // starke Unterschiede sind Form, keine Flecken
-            case .sculpt: return -0.9 * d / (1 + abs(d) / 0.25) * edge
+            case .sculpt: // Was schon hell ist, nicht weiter aufhellen: Das würde Glanz verstärken.
+                let up = -0.9 * d / (1 + abs(d) / 0.25) * edge
+                return up > 0 ? up * min(1, max(0, (0.82 - near.p[i]) / 0.15)) : up
             }
         }
         let out = Mask(width: image.width, height: image.height)

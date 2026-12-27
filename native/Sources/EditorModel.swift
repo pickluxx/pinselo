@@ -434,7 +434,7 @@ final class EditorModel: ObservableObject {
             let analysis = try Analysis(editor.current, work: work.part(0, 0.7))
             guard let map = analysis.lightLayer(kind, within: area) else { return nil }
             try work.step(0.8)
-            let settings = LightSettings(strength: kind == .even ? 70 : 50, tones: .all)
+            let settings = LightSettings(strength: 50, tones: .all)
             guard let region = try editor.apply(Step(tool: .light(settings), mask: map), work: work.part(0.8, 1)) else { return nil }
             return (region, analysis.faces.count)
         }) { [weak self] result in

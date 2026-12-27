@@ -4,7 +4,7 @@
 
 [English](README.md) · **Deutsch**
 
-> **Beta 0.1.0-beta.5**. Bitte nur mit Kopien deiner Fotos arbeiten.
+> **Beta 0.1.0-beta.6**. Bitte nur mit Kopien deiner Fotos arbeiten.
 
 ![Pinselo mit einer markierten Stelle](docs/screenshot-de.png)
 
@@ -16,7 +16,7 @@ Einziger fremder Bestandteil ist das KI-Modell LaMa, es steckt fertig umgewandel
 
 Voraussetzung: Mac mit Apple Silicon, macOS 13 oder neuer.
 
-1. `Pinselo-0.1.0-beta.5.dmg` aus den [Releases](https://github.com/pickluxx/pinselo/releases) laden und öffnen.
+1. `Pinselo-0.1.0-beta.6.dmg` aus den [Releases](https://github.com/pickluxx/pinselo/releases) laden und öffnen.
 2. **Pinselo** auf **Applications** (Programme) ziehen.
 
 Beim ersten Start blockiert macOS die App, weil die App nicht bei Apple notarisiert ist.

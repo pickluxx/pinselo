@@ -251,6 +251,35 @@ func autoLightTest() throws {
     let wall = try Analysis(scene(1200, 800, ball: nil), work: Work()); print("  Mauer:", wall.lightLayer(.even, within: nil) == nil ? "keine Haut" : "als Haut erkannt")
 }
 
+/// Entglänzte Stellen müssen zur matten Haut ringsum passen: nicht dunkler, nicht grauer.
+func shineMatches(_ im: PixelImage, _ name: String) throws {
+    let a = try Analysis(im, work: Work()), out = im.copy()
+    check(!a.faces.isEmpty, "\(name): Gesicht erkannt")
+    var s = SkinSettings(); s.opacity = 0; s.shine = 100; try Engine.apply(Step(tool: .skin(s), mask: a.portraitMask(within: nil)), to: out, work: Work())
+    func luma(_ i: PixelImage, _ x: Int, _ y: Int) -> Double { let p = i.at(x, y); return (0.299 * Double(p[0]) + 0.587 * Double(p[1]) + 0.114 * Double(p[2])) / 65535 }
+    func tint(_ i: PixelImage, _ x: Int, _ y: Int) -> Double { let p = i.at(x, y); return Double(Int(p[0]) - Int(p[2])) / 65535 / max(0.05, luma(i, x, y)) }
+    let changed = Mask(width: im.width, height: im.height); var strong: [(Int, Int)] = []
+    for y in 0..<im.height { for x in 0..<im.width { let d = luma(im, x, y) - luma(out, x, y); if d > 0.005 { changed.row(y)[x] = 255 }; if d > 0.04 { strong.append((x, y)) } } }
+    guard strong.count > 200, let box = changed.bounds() else { return check(false, "\(name): kein Glanz gefunden") }
+    let k = Int(a.faces[0].width * a.scale * 0.04), ring = Engine.dilate(changed, box, by: k)
+    // Je Glanzstelle vergleichen: Umgebung im Kasten von 15 % Gesichtsbreite.
+    var worstLight = 1.0, worstTint = 1.0, greyer = 0.0; let r = Int(a.faces[0].width * a.scale * 0.15)
+    for (x, y) in strong.enumerated().filter({ $0.offset % (strong.count / 40 + 1) == 0 }).map(\.element) {
+        var l = 0.0, t = 0.0, n = 0.0, ol = 0.0, ot = 0.0, on = 0.0, before = 0.0
+        for yy in stride(from: max(0, y - r), to: min(im.height, y + r), by: 2) { for xx in stride(from: max(0, x - r), to: min(im.width, x + r), by: 2) {
+            if changed.row(yy)[xx] == 0, ring.row(yy)[xx] > 0, tint(im, xx, yy) > 0.2, luma(im, xx, yy) > 0.5 { l += luma(im, xx, yy); t += tint(im, xx, yy); n += 1 }
+            if abs(xx - x) < 6, abs(yy - y) < 6 { ol += luma(out, xx, yy); ot += tint(out, xx, yy); before += tint(im, xx, yy); on += 1 } } }
+        greyer = max(greyer, (before - ot) / on)
+        if n > 50 { worstLight = min(worstLight, ol / on / (l / n)); worstTint = min(worstTint, ot / on / (t / n)) } }
+    // Farbloser Glanz lässt sich nicht immer ganz einfärben. Grauer als vorher darf aber nichts werden.
+    check(worstLight > 0.92 && greyer < 0.02, String(format: "%@: Glanzstellen passen zur Umgebung (Helligkeit mind. %.2f, höchstens %.3f grauer als vorher, Farbe mind. %.2f der Umgebung)", name, worstLight, greyer, worstTint))
+    let auto = a.skinSettings()!; check(auto.smooth <= 55 && auto.opacity <= 70, "\(name): Automatik bleibt natürlich (Glättung \(auto.smooth), Deckkraft \(auto.opacity), Glanz \(auto.shine))")
+}
+func photoTest() throws {
+    guard let path = ProcessInfo.processInfo.environment["PINSELO_PHOTO"], FileManager.default.fileExists(atPath: path) else { return print("Echtes Foto: übersprungen (PINSELO_PHOTO)") }
+    print("Echtes Foto (nur lokal)"); try shineMatches(try PixelImage.load(URL(fileURLWithPath: path)), "Foto")
+}
+
 /// Gezeichnetes Porträt mit Flecken an bekannten Stellen.
 func portrait(_ size: Int, spots: [(x: Double, y: Double, r: Double)], shine: [(x: Double, y: Double, r: Double, a: Double)] = []) -> PixelImage {
     let n = Double(size), space = CGColorSpace(name: CGColorSpace.sRGB)!
@@ -457,9 +486,9 @@ func auto() throws {
     check(model.ready && !model.hasMask && model.stepCount == 3, "Werkzeugwechsel mitten im Strich")
     model.tool = .light; model.reset(); check(same(e5.current, e5.original) && !model.canReset, "Zurücksetzen"); model.undo(); check(model.stepCount == 3, "und zurückgeholt")
     while model.canUndo { model.undo(); wait() }; check(same(e5.current, e5.original), "Alles rückgängig"); model.burning = false
-    model.runAutomatic(); wait(); check(model.stepCount == 1 && model.light.strength == 70, "Automatik im Fenster: \(model.notice ?? "-")"); shot("db_auto.png")
+    model.runAutomatic(); wait(); check(model.stepCount == 1 && model.light.strength == 50 && model.light.tones == .all, "Automatik im Fenster: \(model.notice ?? "-")"); shot("db_auto.png")
     let evened = e5.current.copy(); model.brush.radius = 40; tap(spot); check(model.stepCount == 1 && !same(e5.current, evened), "Weitermalen in derselben Ebene"); model.undo(); check(same(e5.current, evened), "Strich zurück")
-    model.light.strength = 0; check(same(e5.current, e5.original), "Regler auf 0 zeigt das Original"); model.light.strength = 70
+    model.light.strength = 0; check(same(e5.current, e5.original), "Regler auf 0 zeigt das Original"); model.light.strength = 50
     model.autoLight(.sculpt); wait(); check(model.stepCount == 2 && model.light.strength == 50, "Modellieren darüber: \(model.notice ?? "-")"); model.undo(); model.undo(); check(same(e5.current, e5.original), "Automatik rückgängig")
     model.open(sky); wait(); model.brush.radius = 700; var slow = 0.0
     c.mouseDown(with: mouse(.leftMouseDown, at(CGPoint(x: 1000, y: 1000))))
@@ -518,7 +547,7 @@ func auto() throws {
     @MainActor static func main() {
         try? FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: tmp) }
-        do { if ProcessInfo.processInfo.environment["LAIR_ONLY_AUTO"] == nil { try core(); try smoothImages(); try tiling(); try glossTest(); try lightTest(); try autoLightTest(); try ui() }; try auto() } catch { print("  FAIL Ausnahme:", error); failures += 1 }
+        do { if ProcessInfo.processInfo.environment["LAIR_ONLY_AUTO"] == nil { try core(); try smoothImages(); try tiling(); try glossTest(); try photoTest(); try lightTest(); try autoLightTest(); try ui() }; try auto() } catch { print("  FAIL Ausnahme:", error); failures += 1 }
         print(failures == 0 ? "\nALLE TESTS OK" : "\n\(failures) FEHLER")
         try? FileManager.default.removeItem(at: tmp); exit(failures == 0 ? 0 : 1)
     }
