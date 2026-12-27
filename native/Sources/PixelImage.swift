@@ -44,14 +44,14 @@ final class Mask {
     }
     func row(_ y: Int) -> UnsafeMutablePointer<UInt8> { data + y * width }
 
-    /// Kleinster Bereich mit Werten > 0, nil bei leerer Maske.
-    func bounds() -> Region? {
+    /// Kleinster Bereich mit Werten ungleich `neutral`, nil bei leerer Maske.
+    func bounds(neutral: UInt8 = 0) -> Region? {
         var r = Region(x0: width, y0: height, x1: 0, y1: 0)
         for y in 0..<height {
             let p = row(y)
-            guard let first = (0..<width).first(where: { p[$0] != 0 }) else { continue }
+            guard let first = (0..<width).first(where: { p[$0] != neutral }) else { continue }
             var last = width - 1
-            while p[last] == 0 { last -= 1 }
+            while p[last] == neutral { last -= 1 }
             r.x0 = min(r.x0, first); r.x1 = max(r.x1, last + 1)
             r.y0 = min(r.y0, y); r.y1 = y + 1
         }

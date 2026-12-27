@@ -102,11 +102,11 @@ struct Renderer {
                         let s = l.data + (min(Int(iy), l.height - 1) * l.width + min(Int(ix), l.width - 1)) * 4
                         d[0] = s[0]; d[1] = s[1]; d[2] = s[2]
                     }
-                    if showMask && px >= split {
+                    if px >= split, showMask || selection != nil {
                         let at = Int(iy) * full.width + Int(ix)
                         if let selection, selection.data[at] == 0 {         // hier wirkt nichts
                             for k in 0..<3 { d[k] = UInt8(Int(d[k]) * 145 / 255) }
-                        } else {
+                        } else if showMask {
                             let x = Int(ix), y = Int(iy), w = full.width, own = mask.data[at], inside = own > 110
                             let l = mask.data[at - min(near, x)] > 110, r = mask.data[at + min(near, w - 1 - x)] > 110
                             let t = mask.data[at - min(near, y) * w] > 110, b = mask.data[at + min(near, full.height - 1 - y) * w] > 110
@@ -152,7 +152,10 @@ struct Brush: Equatable {
                           x1: min(mask.width, Int(cx + r) + 1), y1: min(mask.height, Int(cy + r) + 1))
         if cx + r < 0 || cy + r < 0 || area.isEmpty { return nil }
         let edge = max(softness * radius, 1)
-        for y in area.y0..<area.y1 {
+        // Kleine Tupfer ohne den Aufwand für mehrere Kerne.
+        let bands = area.height > 128 ? 16 : 1
+        DispatchQueue.concurrentPerform(iterations: bands) { band in
+          for y in area.y0 + area.height * band / bands..<area.y0 + area.height * (band + 1) / bands {
             let row = mask.row(y), dy = Double(y) + 0.5 - cy
             for x in area.x0..<area.x1 {
                 let dx = Double(x) + 0.5 - cx
@@ -161,6 +164,7 @@ struct Brush: Equatable {
                 let v = UInt8(t * t * (3 - 2 * t) * 255 + 0.5)
                 row[x] = erase ? min(row[x], 255 - v) : max(row[x], v)
             }
+          }
         }
         return area
     }

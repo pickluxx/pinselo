@@ -96,11 +96,15 @@ struct ContentView: View {
 
     private var panel: some View {
         VStack(spacing: 0) {
-            Tiles(selection: $model.skinTool, large: true, items: [(false, L(.removeTool), "bandage"), (true, L(.skinTool), "face.smiling")])
+            Tiles(selection: $model.tool, large: true, items: [(.remove, L(.remove), "bandage"), (.skin, L(.skinShort), "face.smiling"), (.light, L(.lightTool), "circle.lefthalf.filled")])
                 .accessibilityLabel(L(.tool)).padding([.horizontal, .top], 12)
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
-                    if model.skinTool { skinControls } else { removeControls }
+                    switch model.tool {
+                    case .remove: removeControls
+                    case .skin: skinControls
+                    case .light: lightControls
+                    }
                 }
                 .padding(.horizontal, 12).padding(.vertical, 14)
             }
@@ -113,7 +117,7 @@ struct ContentView: View {
             HStack(spacing: 8) {
                 if model.fromPhotoshop {
                     Button(L(.cancel)) { if model.confirmDiscard() { model.cancelWork(); model.onFinish?(2) } }.buttonStyle(ActionStyle(prominent: false))
-                    Button(L(.apply)) { model.applyToPhotoshop() }.buttonStyle(ActionStyle(prominent: model.stepCount > 0 && !model.hasMask)).disabled(!model.canApply)
+                    Button(L(.apply)) { model.applyToPhotoshop() }.buttonStyle(ActionStyle(prominent: model.stepCount > 0 && (!model.hasMask || model.tool == .light))).disabled(!model.canApply)
                 } else {
                     Button(L(.open)) { model.openPanel() }.buttonStyle(ActionStyle(prominent: false)).disabled(!model.ready)
                     Button(L(.saveAs)) { model.saveAs() }.buttonStyle(ActionStyle(prominent: false)).disabled(!model.canApply)
@@ -184,6 +188,27 @@ struct ContentView: View {
         }
     }
 
+    @ViewBuilder private var lightControls: some View {
+        card(.brush, "paintbrush.pointed") {
+            Tiles(selection: $model.burning, large: false, items: [(false, L(.dodge), "sun.max"), (true, L(.burn), "moon")])
+                .accessibilityLabel(L(.brushKind))
+            hint(.lightHint)
+            Setting(L(.flow), value: $model.flow, in: 1...100, unit: .percent)
+            brushSettings
+        }
+        card(.look, "slider.horizontal.3") {
+            Setting(L(.strength), value: $model.light.strength, in: 0...100, unit: .percent)
+            hint(.strengthHint)
+            Picker(L(.tones), selection: $model.light.tones) {
+                Text(L(.shadows)).tag(LightSettings.Tones.shadows)
+                Text(L(.midtones)).tag(LightSettings.Tones.midtones)
+                Text(L(.highlights)).tag(LightSettings.Tones.highlights)
+                Text(L(.allTones)).tag(LightSettings.Tones.all)
+            }
+            hint(.tonesHint)
+        }
+    }
+
     @ViewBuilder private var brushSettings: some View {
         Setting(L(.size), value: $model.brush.radius, in: 1...model.maxBrush, unit: .pixels)
         Setting(L(.softness), value: Binding(get: { model.brush.softness * 100 }, set: { model.brush.softness = $0 / 100 }), in: 0...100, unit: .percent)
@@ -223,13 +248,13 @@ struct ContentView: View {
                 status(busy)
                 Spacer(minLength: 0)
                 Button(L(.stop)) { model.cancelWork() }.fixedSize()
-            } else if model.hasMask && !model.quiet {
+            } else if model.hasMask && !model.quiet && model.tool != .light {
                 Circle().fill(Color(red: Double(Mask.tint.0) / 255, green: Double(Mask.tint.1) / 255, blue: Double(Mask.tint.2) / 255)).frame(width: 9, height: 9)
                 status(model.notice ?? L(.areaMarked))
                 Spacer(minLength: 0)
                 Button(L(model.skinTool ? .retouch : .remove)) { model.runTool() }.buttonStyle(ActionStyle(prominent: true)).fixedSize()
             } else {
-                status(model.notice ?? (model.stepCount == 0 ? L(.tips) : L(model.stepCount, .step1, .stepN)))
+                status(model.notice ?? (model.stepCount == 0 ? L(model.tool == .light ? .lightHint : .tips) : L(model.stepCount, .step1, .stepN)))
                 Spacer(minLength: 0)
                 Text(language.percent(model.zoomPercent)).monospacedDigit().foregroundStyle(.secondary).fixedSize()
             }
@@ -313,8 +338,8 @@ struct Shortcuts: View {
     let close: () -> Void
     private var groups: [(T, [(String, T)])] {
         [(.viewMenu, [("⌘ +", .zoomIn), ("⌘ −", .zoomOut), ("⌘ 0", .fit), ("⌘ 1", .actualSize), ("Y", .cycleView), (L(.spaceKey), .dragToMove)]),
-         (.brush, [("B", .paint), ("E", .erase), ("J", .heal), ("X", .toggleErase), (",   .", .brushSize), ("⇧ ,   ⇧ .", .brushSoft)]),
-         (.toolMenu, [("⇧ ⌘ E", .removeTool), ("⇧ ⌘ H", .skinTool), ("⇧ ⌘ A", .runAutomatic), ("⌘ ↩", .runTool), ("⌘ D", .clearMask), ("⇧ ⌘ I", .invert), ("esc", .stopWork)]),
+         (.brush, [("B", .paint), ("E", .erase), ("J", .heal), ("X", .toggleErase), ("O", .lightTool), (",   .", .brushSize), ("⇧ ,   ⇧ .", .brushSoft)]),
+         (.toolMenu, [("⇧ ⌘ E", .removeTool), ("⇧ ⌘ H", .skinTool), ("⇧ ⌘ D", .lightTool), ("⇧ ⌘ A", .runAutomatic), ("⌘ ↩", .runTool), ("⌘ D", .clearMask), ("⇧ ⌘ I", .invert), ("esc", .stopWork)]),
          (.edit, [("⌘ Z", .undo), ("⇧ ⌘ Z", .redo), ("⌘ R", .reset), ("⌘ O", .openImage), ("⌘ S", .saveAs)])]
     }
     var body: some View {

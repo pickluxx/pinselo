@@ -23,9 +23,17 @@ extension SkinSettings {
     }
 }
 
+/// Dodge & Burn. Die Maske des Schritts ist die Ebene: 128 = neutral, darüber heller, darunter dunkler.
+struct LightSettings: Codable, Equatable {
+    enum Tones: Int, Codable { case shadows, midtones, highlights, all }
+    var strength = 50.0         // 0…100, Wirkung der ganzen Ebene
+    var tones = Tones.midtones
+}
+
 enum Tool: Codable, Equatable {
     case remove(grow: Double)
     case skin(SkinSettings)
+    case light(LightSettings)
 }
 
 /// Ein Retusche-Schritt. Ohne Maske wirkt er auf das ganze Bild (nur Porträt).
@@ -67,6 +75,7 @@ struct Recipe: Codable {
                 switch tool {
                 case .remove(let grow): tool = .remove(grow: max(1, grow * factor))
                 case .skin(var s): s.radius = max(2, s.radius * factor); tool = .skin(s)
+                case .light: break
                 }
             }
             guard let packed = entry.mask, let b = entry.box else { return Step(tool: tool, mask: nil) }

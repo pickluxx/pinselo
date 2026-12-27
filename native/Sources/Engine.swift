@@ -227,12 +227,17 @@ enum Engine {
             try remove(mask, grow: max(1, Int(grow.rounded())), from: image, work: work)
         case .skin(let settings):
             try retouchSkin(image, mask: step.mask, settings, work: work)
+        case .light(let settings):
+            guard let layer = step.mask, let area = layer.bounds(neutral: 128) else { return }
+            image.extract(area).withUnsafeBufferPointer { light(settings, layer, from: $0.baseAddress!, area, to: image, in: area) }
+            try work.step(1)
         }
     }
 
     /// Bereich, den ein Schritt höchstens verändert.
     static func affected(_ step: Step, _ image: PixelImage) -> Region? {
         guard let mask = step.mask else { return image.bounds }
+        if case .light = step.tool { return mask.bounds(neutral: 128) }
         guard let r = mask.bounds() else { return nil }
         if case .remove(let grow) = step.tool { return r.grown(Int(grow.rounded()) + 2, in: image.width, image.height) }
         return r
@@ -404,6 +409,38 @@ enum Engine {
         try work.step(1)
     }
 
+    // MARK: Dodge & Burn
+
+    /// Rechnet den Bereich `area` aus den unveränderten Pixeln `source` (sie decken `region` ab).
+    /// Alle Kanäle bekommen denselben Faktor, der Farbton bleibt. Aufhellen läuft weich gegen Weiß aus.
+    static func light(_ s: LightSettings, _ layer: Mask, from source: UnsafePointer<UInt16>, _ region: Region, to image: PixelImage, in area: Region) {
+        let table = (0..<256).map { 0.6 * Float(s.strength) / 100 * Float($0 - 128) / 127 }
+        func ramp(_ v: Float, _ a: Float, _ b: Float) -> Float { let t = min(1, max(0, (v - a) / (b - a))); return t * t * (3 - 2 * t) }
+        DispatchQueue.concurrentPerform(iterations: area.height) { row in
+            let y = area.y0 + row, l = layer.row(y), out = image.at(area.x0, y)
+            let src = source + ((y - region.y0) * region.width + area.x0 - region.x0) * 3
+            for i in 0..<area.width {
+                let p = src + i * 3, d = out + i * 3, change = table[Int(l[area.x0 + i])]
+                if change == 0 { d[0] = p[0]; d[1] = p[1]; d[2] = p[2]; continue }
+                let r = Float(p[0]) / 65535, g = Float(p[1]) / 65535, b = Float(p[2]) / 65535, luma = 0.299 * r + 0.587 * g + 0.114 * b
+                let weight: Float
+                switch s.tones {
+                case .shadows: weight = 1 - ramp(luma, 0.2, 0.6)
+                case .midtones: weight = ramp(luma, 0.02, 0.3) * (1 - ramp(luma, 0.7, 1))
+                case .highlights: weight = ramp(luma, 0.25, 1)
+                case .all: weight = 1
+                }
+                let gain = exp(change * weight)
+                var k = gain
+                if gain > 1 {                       // Schulter: erst nahe Weiß lässt die Wirkung nach
+                    let m2 = max(r, g, b) * max(r, g, b), g2 = gain * gain
+                    k = gain / (1 + (g2 * g2 - 1) * m2 * m2).squareRoot().squareRoot()
+                }
+                d[0] = UInt16((min(1, r * k) * 65535).rounded()); d[1] = UInt16((min(1, g * k) * 65535).rounded()); d[2] = UInt16((min(1, b * k) * 65535).rounded())
+            }
+        }
+    }
+
     // MARK: Haut und Porträt
 
     /// Frequenztrennung: Farbflecken glätten, Poren behalten, Konturen schützen.
@@ -525,6 +562,38 @@ final class Editor {
         // Der alte Bereich gehört zur Neuzeichnung, auch wenn die Maske kleiner geworden ist.
         guard let old = undo() else { return nil }
         do { return try apply(step, work: work, evenIfEmpty: true).map { $0.union(old) } ?? old } catch { redo(); throw error }
+    }
+
+    /// Dodge & Burn während des Malens: legt den Schritt an oder rechnet den letzten nur im Bereich `area` neu.
+    /// Die unveränderten Pixel liegen im Verlaufseintrag, er wächst mit der bemalten Fläche.
+    func light(_ settings: LightSettings, _ layer: Mask, in area: Region, new: Bool, keepRedo: Bool = false) {
+        if new {
+            let region = area.grown(256, in: current.width, current.height)
+            undoStack.append((steps, region, current.extract(region)))
+            steps.append(Step(tool: .light(settings), mask: layer))
+        } else {
+            steps[steps.count - 1] = Step(tool: .light(settings), mask: layer)
+            let last = undoStack.count - 1, old = undoStack[last].region, both = old.union(area)
+            if both != old {
+                let region = both.grown(max(256, max(both.width, both.height) / 4), in: current.width, current.height)
+                var pixels = current.extract(region)
+                undoStack[last].pixels.withUnsafeBufferPointer { from in
+                    pixels.withUnsafeMutableBufferPointer { to in
+                        for y in old.y0..<old.y1 {
+                            memcpy(to.baseAddress! + ((y - region.y0) * region.width + old.x0 - region.x0) * 3,
+                                   from.baseAddress! + (y - old.y0) * old.width * 3, old.width * 6)
+                        }
+                    }
+                }
+                undoStack[last].region = region
+                undoStack[last].pixels = pixels
+            }
+        }
+        if !keepRedo { redoStack.removeAll() }
+        let region = undoStack[undoStack.count - 1].region
+        undoStack[undoStack.count - 1].pixels.withUnsafeBufferPointer {
+            Engine.light(settings, layer, from: $0.baseAddress!, region, to: current, in: area)
+        }
     }
 
     /// Zurück zum Original. Zählt als ein Schritt im Verlauf und lässt sich zurücknehmen.

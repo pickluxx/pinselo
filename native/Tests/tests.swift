@@ -199,6 +199,31 @@ func glossTest() throws {
     check(old.shine == 0 && old.opacity == 40, "Alte Rezepte ohne Glanz lesbar")
 }
 
+func lightTest() throws {
+    print("Dodge & Burn")
+    let im = PixelImage(width: 256, height: 8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!)
+    for y in 0..<8 { for x in 0..<256 { for c in 0..<3 { im.at(x, y)[c] = UInt16(Double(x) * 257 * [1, 0.8, 0.65][c]) } } }
+    func run(_ value: UInt8, _ tones: LightSettings.Tones, _ strength: Double = 100) throws -> PixelImage {
+        let out = im.copy(); try Engine.apply(Step(tool: .light(LightSettings(strength: strength, tones: tones)), mask: Mask(width: 256, height: 8, fill: value)), to: out, work: Work()); return out }
+    func red(_ i: PixelImage, _ x: Int) -> Int { Int(i.at(x, 3)[0]) }
+    for tones in [LightSettings.Tones.shadows, .midtones, .highlights, .all] {
+        let up = try run(255, tones), down = try run(0, tones)
+        check((0..<256).allSatisfy { red(up, $0) >= red(im, $0) && red(down, $0) <= red(im, $0) }, "\(tones): heller und dunkler")
+        check((1..<256).allSatisfy { red(up, $0) >= red(up, $0 - 1) && red(down, $0) >= red(down, $0 - 1) }, "\(tones): Verlauf bleibt monoton")
+    }
+    let up = try run(255, .all), mid = try run(255, .midtones), low = try run(255, .shadows), high = try run(255, .highlights)
+    check(red(up, 0) == 0 && red(up, 255) == 65535, "Schwarz und Weiß bleiben")
+    check(abs(Double(up.at(120, 3)[2]) / Double(up.at(120, 3)[0]) - 0.65) < 0.001, "Farbton bleibt")
+    func gain(_ i: PixelImage, _ x: Int) -> Double { Double(red(i, x)) / Double(red(im, x)) }
+    check(gain(low, 40) > gain(high, 40) + 0.2 && gain(high, 210) > gain(low, 210) + 0.04 && gain(mid, 130) > 1.15, "Tonbereiche trennen")
+    let none = try run(128, .all), zero = try run(255, .all, 0)
+    check(same(none, im) && same(zero, im), "Neutral und Stärke 0 ändern nichts")
+    let layer = Mask(width: 256, height: 8, fill: 128); for x in 20..<60 { layer.row(2)[x] = 0; layer.row(3)[x] = 220 }
+    let step = Step(tool: .light(LightSettings(strength: 70, tones: .shadows)), mask: layer)
+    let back = try JSONDecoder().decode(Recipe.self, from: try Recipe(steps: [step], width: 256, height: 8).json()).steps(width: 256, height: 8)
+    check(back[0].tool == step.tool && back[0].mask!.extract(im.bounds) == layer.extract(im.bounds), "Rezept für Photoshop")
+}
+
 /// Gezeichnetes Porträt mit Flecken an bekannten Stellen.
 func portrait(_ size: Int, spots: [(x: Double, y: Double, r: Double)], shine: [(x: Double, y: Double, r: Double, a: Double)] = []) -> PixelImage {
     let n = Double(size), space = CGColorSpace(name: CGColorSpace.sRGB)!
@@ -382,6 +407,36 @@ func auto() throws {
     while model.canUndo { model.undo(); wait() }; check(same(e4.current, e4.original), "Reparatur rückgängig")
     key("b"); check(!model.healing, "Taste B: Malen")
 
+    print("Dodge & Burn malen")
+    model.open(face); wait(); let e5 = model.editor!, spot = CGPoint(x: 350, y: 560), side = CGPoint(x: 650, y: 560)
+    func bright(_ p: CGPoint) -> Double { var v = 0.0; for y in -8...8 { for x in -8...8 { v += Double(e5.current.at(Int(p.x) + x, Int(p.y) + y)[1]) } }; return v / 289 / 65535 }
+    model.brush.radius = 40; model.brush.softness = 0.5; tap(CGPoint(x: 500, y: 760)); check(model.hasMask, "Markierung vorhanden")
+    key("o"); check(model.tool == .light, "Taste O")
+    let b0 = bright(spot), b1 = bright(side); c.mouseDown(with: mouse(.leftMouseDown, at(spot)))
+    let during = bright(spot); check(during > b0 * 1.02, String(format: "Wirkung schon beim Malen: %.3f → %.3f", b0, during))
+    for i in 0..<10 { c.mouseDragged(with: mouse(.leftMouseDragged, at(CGPoint(x: spot.x + Double(i % 2), y: spot.y)))) }
+    check(abs(bright(spot) - during) < 0.002, "Ein Strich verstärkt sich nicht selbst"); model.undo(); check(model.stepCount == 1, "Kein Rückgängig mitten im Strich"); c.mouseUp(with: mouse(.leftMouseUp, at(spot)))
+    tap(spot); let twice = bright(spot); check(twice > during * 1.015 && model.stepCount == 1, "Striche bauen sich auf")
+    key("x"); tap(side); check(bright(side) < b1 * 0.98 && model.burning, "Abdunkeln"); shot("dodgeburn.png")
+    let three = e5.current.copy(); model.light.strength = 100; check(bright(spot) > twice && bright(side) < b1 * 0.96, "Gesamtstärke wirkt sofort"); model.light.strength = 0
+    check(same(e5.current, e5.original), "Stärke 0 zeigt das Original"); model.light.strength = 50; check(same(e5.current, three), "und zurück")
+    model.undo(); check(abs(bright(side) - b1) < 1e-6 && abs(bright(spot) - twice) < 1e-6, "Letzter Strich zurück"); model.undo(); check(abs(bright(spot) - during) < 1e-6, "Vorletzter Strich zurück")
+    model.undo(); check(same(e5.current, e5.original) && model.stepCount == 0, "Erster Strich zurück"); check(!model.canUndo, "Markierung bleibt außen vor")
+    model.redo(); model.redo(); model.redo(); check(same(e5.current, three) && !model.canRedo, "Alle drei wiederholt")
+    tap(CGPoint(x: 60, y: 60)); tap(CGPoint(x: 940, y: 940)); model.undo(); model.undo(); check(same(e5.current, three), "Weit entfernte Striche")
+    model.light.tones = .highlights; tap(spot); check(model.stepCount == 2, "Neuer Tonbereich, neue Ebene"); model.undo(); check(model.stepCount == 1 && same(e5.current, three) && model.light.tones == .midtones, "Alte Ebene wieder bemalbar")
+    model.skinTool = true; check(model.hasMask && !model.isLive, "Markierung wieder da"); model.replaceMask(nil, undoable: false); model.autoSkin(); wait(); check(model.stepCount == 2, "Retusche danach")
+    model.tool = .light; tap(spot); check(model.stepCount == 3, "Darüber neue Ebene"); c.mouseDown(with: mouse(.leftMouseDown, at(side))); model.tool = .remove; c.mouseDragged(with: mouse(.leftMouseDragged, at(spot))); c.mouseUp(with: mouse(.leftMouseUp, at(spot)))
+    check(model.ready && !model.hasMask && model.stepCount == 3, "Werkzeugwechsel mitten im Strich")
+    model.tool = .light; model.reset(); check(same(e5.current, e5.original) && !model.canReset, "Zurücksetzen"); model.undo(); check(model.stepCount == 3, "und zurückgeholt")
+    while model.canUndo { model.undo(); wait() }; check(same(e5.current, e5.original), "Alles rückgängig"); model.burning = false
+    model.open(sky); wait(); model.brush.radius = 700; var slow = 0.0
+    c.mouseDown(with: mouse(.leftMouseDown, at(CGPoint(x: 1000, y: 1000))))
+    for i in 1...20 { let t = Date(); c.mouseDragged(with: mouse(.leftMouseDragged, at(CGPoint(x: 1000 + i * 150, y: 1000 + i * 60)))); slow = max(slow, Date().timeIntervalSince(t)) }
+    c.mouseUp(with: mouse(.leftMouseUp, at(CGPoint(x: 4000, y: 2200)))); let t0 = Date(); model.light.strength = 80; let all = Date().timeIntervalSince(t0)
+    check(slow < 0.3 && all < 0.6, String(format: "24 MP, Pinsel 1400 px: höchstens %.0f ms je Bewegung, Stärke %.0f ms", slow * 1000, all * 1000))
+    model.tool = .remove; model.open(face); wait()
+
     print("Zoom per Tastatur")
     c.fit(animated: false); pump(); let z0 = model.zoomPercent
     model.onZoom?(1.4); model.onZoom?(1.4); pump(1.5); check(abs(model.zoomPercent / z0 - 1.96) < 0.01, String(format: "Zweimal schnell vergrößert (%.3f)", model.zoomPercent / z0))
@@ -417,7 +472,7 @@ func auto() throws {
     print("Sprachen")
     for (i, l) in Language.all.enumerated() {
         Language.shared.choose(l.code, store: false); check(Language.shared.index == i, l.name)
-        model.skinTool = false; shot("lang_\(l.code)_a.png"); model.skinTool = true; shot("lang_\(l.code)_b.png")
+        model.skinTool = false; shot("lang_\(l.code)_a.png"); model.skinTool = true; shot("lang_\(l.code)_b.png"); model.tool = .light; pump(0.5); shot("lang_\(l.code)_c.png")
     }
     check(Language.match(["pt-BR", "fr-CA"]) == 2 && Language.match(["ja-JP"]) == 1, "Unbekannte Sprache: nächste Wahl, sonst Englisch")
     Language.shared.choose("de", store: false)
@@ -432,7 +487,7 @@ func auto() throws {
     @MainActor static func main() {
         try? FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: tmp) }
-        do { if ProcessInfo.processInfo.environment["LAIR_ONLY_AUTO"] == nil { try core(); try smoothImages(); try tiling(); try glossTest(); try ui() }; try auto() } catch { print("  FAIL Ausnahme:", error); failures += 1 }
+        do { if ProcessInfo.processInfo.environment["LAIR_ONLY_AUTO"] == nil { try core(); try smoothImages(); try tiling(); try glossTest(); try lightTest(); try ui() }; try auto() } catch { print("  FAIL Ausnahme:", error); failures += 1 }
         print(failures == 0 ? "\nALLE TESTS OK" : "\n\(failures) FEHLER")
         try? FileManager.default.removeItem(at: tmp); exit(failures == 0 ? 0 : 1)
     }

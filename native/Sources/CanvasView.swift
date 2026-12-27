@@ -9,7 +9,7 @@ struct CanvasView: NSViewRepresentable {
 
 /// Zeichenfläche: Zoom, Verschieben, Pinsel und Vorher/Nachher-Teiler.
 final class CanvasNSView: NSView {
-    private enum Drag { case none, paint(erase: Bool), pan, split }
+    private enum Drag { case none, paint(erase: Bool), light(burn: Bool), pan, split }
     private let model: EditorModel
     // Jede Bewegung läuft über Federn: jederzeit unterbrechbar, immer ab der sichtbaren Position.
     private var zoomSpring = Spring(1), xSpring = Spring(0), ySpring = Spring(0), splitSpring = Spring(0)
@@ -160,7 +160,7 @@ final class CanvasNSView: NSView {
         let w = Int(bounds.width * s), h = Int(bounds.height * s)
         let sx = splitSpring.value, x = min(w, max(0, Int(sx * s)))
         layer?.contents = renderer.render(width: w, height: h, scale: zoom * s, originX: origin.x * s, originY: origin.y * s,
-                                          split: x, showMask: true)
+                                          split: x, showMask: model.tool != .light)
         for shape in [splitLine, grip, arrows] { shape.isHidden = sx < -15 || sx > bounds.width + 15 }
         let line = CGMutablePath(), tips = CGMutablePath(), y = open.midY
         line.move(to: CGPoint(x: sx, y: 0))
@@ -194,6 +194,10 @@ final class CanvasNSView: NSView {
         var erase = model.brush.erasing
         if model.isLive { erase = !model.correctionAdds }
         if case .paint(let now) = drag { erase = model.isLive ? now == model.correctionAdds : now } else if over, NSEvent.modifierFlags.contains(.option) { erase.toggle() }
+        if model.tool == .light {
+            erase = model.burning
+            if case .light(let now) = drag { erase = now } else if over, NSEvent.modifierFlags.contains(.option) { erase.toggle() }
+        }
         for shape in [cursorRing, cursorShadow] {
             shape.isHidden = !show
             shape.path = CGPath(ellipseIn: CGRect(x: p.x - r, y: p.y - r, width: 2 * r, height: 2 * r), transform: nil)
@@ -204,8 +208,14 @@ final class CanvasNSView: NSView {
         cursorRing.lineDashPattern = erase ? [6, 4] : nil
         var painting = false
         if case .paint = drag { painting = true }
+        if case .light = drag { painting = true }
         cursorRing.fillColor = erase || painting ? nil
             : CGColor(srgbRed: Double(Mask.tint.0) / 255, green: Double(Mask.tint.1) / 255, blue: Double(Mask.tint.2) / 255, alpha: 0.28)
+        // Dodge & Burn: helle Füllung hellt auf, dunkle dunkelt ab.
+        if model.tool == .light {
+            cursorRing.lineDashPattern = nil
+            cursorRing.fillColor = painting ? nil : CGColor(gray: erase ? 0 : 1, alpha: 0.3)
+        }
     }
     override func flagsChanged(with e: NSEvent) { super.flagsChanged(with: e); updateRing() }
 
@@ -288,6 +298,11 @@ final class CanvasNSView: NSView {
             splitSpring.jump(to: splitSpring.value)
             grab = last.x - splitSpring.value
             tracker.start(last)
+        } else if model.tool == .light {
+            guard model.canPaint, model.viewMode != .before, let cover = model.lightBegan() else { return }
+            drag = .light(burn: model.burning != (eraseButton || e.modifierFlags.contains(.option)))
+            coverage = cover
+            shade(from: last, to: last)
         } else if model.canPaint, model.viewMode != .before {
             let other = eraseButton || e.modifierFlags.contains(.option)
             let erase = model.isLive ? other : (model.brush.erasing != other)
@@ -303,6 +318,19 @@ final class CanvasNSView: NSView {
         hold()
         tracker.start(last)
         NSCursor.closedHand.set()
+    }
+    private var coverage: Mask?
+    /// Dodge & Burn: Strichstück auftragen und gleich im Bild zeigen.
+    private func shade(from a: CGPoint, to b: CGPoint) {
+        guard case .light(let burn) = drag, let coverage else { return }
+        let steps = max(1, Int((hypot(b.x - a.x, b.y - a.y) / zoom / max(1, model.brush.radius * 0.1)).rounded(.up)))
+        var area: Region?
+        for i in 1...steps {
+            let t = Double(i) / Double(steps), q = toImage(CGPoint(x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t))
+            if let r = model.brush.dab(coverage, q.x, q.y, erase: false) { area = area?.union(r) ?? r }
+        }
+        if let area { model.lightPainted(area, burn: burn) }
+        needsDisplay = true
     }
     private func dab(_ p: CGPoint, _ erase: Bool) {
         let q = toImage(p)
@@ -320,6 +348,7 @@ final class CanvasNSView: NSView {
             splitSpring.jump(to: x)
             if (old - r.midX) * (x - r.midX) < 0 { NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now) }
             needsDisplay = true
+        case .light: shade(from: last, to: p)
         case .paint(let erase):
             let distance = hypot(p.x - last.x, p.y - last.y) * 1 / zoom
             let steps = max(1, Int((distance / max(1, model.brush.radius * 0.15)).rounded(.up)))
@@ -336,6 +365,7 @@ final class CanvasNSView: NSView {
         if case .paint(let erase) = drag, let start = strokeStart, let dirty { model.strokeEnded(dirty, before: start.extract(dirty), erase: erase) }
         let v = tracker.velocity
         switch drag {
+        case .light: model.lightEnded(); coverage = nil
         case .pan:
             // Schwung mitnehmen: dorthin auslaufen, wohin die Bewegung zeigt.
             let goal = clamped(CGPoint(x: origin.x + Motion.project(v.x), y: origin.y + Motion.project(v.y)), zoom)
@@ -383,6 +413,10 @@ final class CanvasNSView: NSView {
         case ".", "]": model.brush.radius = min(model.maxBrush, model.brush.radius * 1.2)
         case ";", "<", "{": model.brush.softness = max(0, model.brush.softness - 0.1)
         case ":", ">", "}": model.brush.softness = min(1, model.brush.softness + 0.1)
+        case "o": if model.ready { model.tool = .light }
+        case "x" where model.tool == .light: model.burning.toggle()
+        case "b" where model.tool == .light: model.burning = false
+        case "e" where model.tool == .light: model.burning = true
         case "x": if model.isLive { model.correctionAdds.toggle() } else { model.brush.erasing.toggle(); model.healing = false }
         case "b": if model.isLive { model.correctionAdds = true } else { model.brush.erasing = false; model.healing = false }
         case "e": if model.isLive { model.correctionAdds = false } else { model.brush.erasing = true; model.healing = false }

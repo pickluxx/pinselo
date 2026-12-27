@@ -98,6 +98,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     @objc func zoomOut() { model.onZoom?(1 / 1.4) }
     @objc func chooseRemove() { model.skinTool = false }
     @objc func chooseSkin() { model.skinTool = true }
+    @objc func chooseLight() { model.tool = .light }
     @objc func automatic() { model.runAutomatic() }
     @objc func runTool() { model.runTool() }
     @objc func clearMask() { model.replaceMask(nil) }
@@ -114,12 +115,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         case #selector(redoStep): return model.canRedo
         case #selector(reset): return model.canReset
         case #selector(fit), #selector(actualSize), #selector(zoomIn), #selector(zoomOut): return model.editor != nil
-        case #selector(chooseRemove): item.state = model.skinTool ? .off : .on; return model.editor != nil && model.ready
+        case #selector(chooseRemove): item.state = model.tool == .remove ? .on : .off; return model.editor != nil && model.ready
         case #selector(chooseSkin): item.state = model.skinTool ? .on : .off; return model.editor != nil && model.ready
-        case #selector(automatic): return model.editor != nil && model.busy == nil && !(model.skinTool && model.isLive)
-        case #selector(runTool): return model.busy == nil && (model.hasMask || model.skinTool && !model.isLive && model.editor != nil)
-        case #selector(clearMask): return model.busy == nil && model.hasMask
-        case #selector(invertMask): return model.busy == nil && model.editor != nil && !model.isLive
+        case #selector(chooseLight): item.state = model.tool == .light ? .on : .off; return model.editor != nil && model.ready
+        case #selector(automatic): return model.tool != .light && model.editor != nil && model.busy == nil && !(model.skinTool && model.isLive)
+        case #selector(runTool): return model.tool != .light && model.busy == nil && (model.hasMask || model.skinTool && !model.isLive && model.editor != nil)
+        case #selector(clearMask): return model.tool != .light && model.busy == nil && model.hasMask
+        case #selector(invertMask): return model.tool != .light && model.busy == nil && model.editor != nil && !model.isLive
         default: return true
         }
     }
@@ -157,7 +159,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             i.keyEquivalentModifierMask = flags
             return i
         }
-        add(L(.toolMenu), [item(L(.removeTool), #selector(chooseRemove), "e", [.command, .shift]), item(L(.skinTool), #selector(chooseSkin), "h", [.command, .shift]), .separator(),
+        add(L(.toolMenu), [item(L(.removeTool), #selector(chooseRemove), "e", [.command, .shift]), item(L(.skinTool), #selector(chooseSkin), "h", [.command, .shift]), item(L(.lightTool), #selector(chooseLight), "d", [.command, .shift]), .separator(),
                            item(L(.runAutomatic), #selector(automatic), "a", [.command, .shift]), item(L(.runTool), #selector(runTool), "\r"), .separator(),
                            item(L(.clearMask), #selector(clearMask), "d"), item(L(.invert), #selector(invertMask), "i", [.command, .shift])])
         // Auf US-Tastaturen liegt das Plus auf der Taste „=“: unsichtbarer zweiter Eintrag.
