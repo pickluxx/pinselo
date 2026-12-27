@@ -200,6 +200,24 @@ extension T {
     static let dragToMove = T("Halten und ziehen: verschieben", "Hold and drag: pan", "Maintenir et glisser : déplacer", "Mantener y arrastrar: desplazar", "Tieni e trascina: sposta", "Ingedrukt slepen: verschuiven")
     static let stopWork = T("Berechnung stoppen", "Stop processing", "Arrêter le calcul", "Detener el cálculo", "Interrompi il calcolo", "Berekening stoppen")
 
+    // Info und Updates
+    static let versionNumber = T("Version %@", "Version %@", "Version %@", "Versión %@", "Versione %@", "Versie %@")
+    static let aboutText = T("Objekte entfernen und Haut retuschieren. Deine Bilder bleiben auf deinem Mac.", "Remove objects and retouch skin. Your images stay on your Mac.", "Supprimer des objets et retoucher la peau. Vos images restent sur votre Mac.", "Elimina objetos y retoca la piel. Tus imágenes se quedan en tu Mac.", "Rimuovi oggetti e ritocca la pelle. Le tue immagini restano sul tuo Mac.", "Verwijder objecten en retoucheer huid. Je beelden blijven op je Mac.")
+    static let onGitHub = T("Pinselo auf GitHub", "Pinselo on GitHub", "Pinselo sur GitHub", "Pinselo en GitHub", "Pinselo su GitHub", "Pinselo op GitHub")
+    static let releaseNotes = T("Neuerungen", "Release Notes", "Nouveautés", "Novedades", "Novità", "Nieuw")
+    static let reportIssue = T("Problem melden", "Report a Problem", "Signaler un problème", "Informar de un problema", "Segnala un problema", "Probleem melden")
+    static let checkUpdates = T("Nach Updates suchen", "Check for Updates", "Rechercher des mises à jour", "Buscar actualizaciones", "Cerca aggiornamenti", "Zoek naar updates")
+    static let updatesChecking = T("Suche nach Updates …", "Checking for updates…", "Recherche en cours…", "Buscando…", "Ricerca in corso…", "Zoeken naar updates…")
+    static let updatesCurrent = T("Pinselo ist auf dem neuesten Stand.", "Pinselo is up to date.", "Pinselo est à jour.", "Pinselo está actualizado.", "Pinselo è aggiornato.", "Pinselo is bijgewerkt.")
+    static let updatesAvailable = T("Version %@ ist verfügbar.", "Version %@ is available.", "La version %@ est disponible.", "La versión %@ está disponible.", "È disponibile la versione %@.", "Versie %@ is beschikbaar.")
+    static let updatesDownload = T("Zum Download", "Go to Download", "Télécharger", "Ir a la descarga", "Vai al download", "Naar download")
+    static let updatesFailed = T("GitHub ist nicht erreichbar.", "GitHub can’t be reached.", "GitHub est injoignable.", "No se puede acceder a GitHub.", "GitHub non è raggiungibile.", "GitHub is niet bereikbaar.")
+    static let updatesRetry = T("Erneut versuchen", "Try Again", "Réessayer", "Reintentar", "Riprova", "Opnieuw")
+    static let updatesAutomatic = T("Täglich automatisch nach Updates suchen", "Check for updates daily", "Rechercher chaque jour des mises à jour", "Buscar actualizaciones a diario", "Cerca aggiornamenti ogni giorno", "Dagelijks naar updates zoeken")
+    static let updatesPrivacy = T("Nur diese Suche nutzt das Internet. Sie fragt bei GitHub die neueste Versionsnummer ab und überträgt keine Bilder.", "Only this check uses the internet. It asks GitHub for the latest version number and sends no images.", "Seule cette recherche utilise Internet. Elle demande à GitHub le dernier numéro de version et n’envoie aucune image.", "Solo esta búsqueda usa Internet. Consulta en GitHub el último número de versión y no envía imágenes.", "Solo questa ricerca usa Internet. Chiede a GitHub l’ultimo numero di versione e non invia immagini.", "Alleen deze controle gebruikt internet. Ze vraagt GitHub om het nieuwste versienummer en verstuurt geen beelden.")
+    static let madeWith = T("Mit dem KI-Modell LaMa.", "Uses the LaMa AI model.", "Utilise le modèle d’IA LaMa.", "Usa el modelo de IA LaMa.", "Usa il modello di IA LaMa.", "Gebruikt het AI-model LaMa.")
+    static let licenses = T("Lizenzen", "Licenses", "Licences", "Licencias", "Licenze", "Licenties")
+
     // Fehler
     static let noModel = T("Das KI-Modell fehlt in der App. Bitte die App neu installieren.", "The AI model is missing from the app. Please reinstall the app.", "Le modèle d’IA est absent de l’app. Veuillez réinstaller l’app.", "Falta el modelo de IA en la app. Vuelve a instalar la app.", "Nell’app manca il modello di IA. Reinstalla l’app.", "Het AI-model ontbreekt in de app. Installeer de app opnieuw.")
     static let badModel = T("Das KI-Modell liefert kein gültiges Ergebnis.", "The AI model returned no valid result.", "Le modèle d’IA n’a pas fourni de résultat valide.", "El modelo de IA no ha dado un resultado válido.", "Il modello di IA non ha fornito un risultato valido.", "Het AI-model gaf geen geldig resultaat.")

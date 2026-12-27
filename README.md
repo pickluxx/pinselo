@@ -4,9 +4,9 @@
 
 **English** · [Deutsch](README.de.md)
 
-Remove objects and retouch skin on your Mac. Everything runs locally: the app makes no network connections.
+Remove objects and retouch skin on your Mac. Everything runs locally and your images never leave your Mac.
 
-> **Beta 0.1.0-beta.7**. Please work on copies of your photos.
+**Version 1.0.0** · [Download](https://github.com/pickluxx/pinselo/releases/latest) · [Report a problem](https://github.com/pickluxx/pinselo/issues)
 
 ![Pinselo with a marked area](docs/screenshot-en.png)
 
@@ -14,7 +14,7 @@ Remove objects and retouch skin on your Mac. Everything runs locally: the app ma
 
 Requires a Mac with Apple silicon and macOS 13 or later. Tested on macOS 27 only so far.
 
-1. Download `Pinselo-0.1.0-beta.7.dmg` from [Releases](https://github.com/pickluxx/pinselo/releases) and open it.
+1. Download `Pinselo-1.0.0.dmg` from [Releases](https://github.com/pickluxx/pinselo/releases) and open it.
 2. Drag **Pinselo** to **Applications**.
 
 macOS blocks the first launch because the app is not notarized by Apple. Allow it under
@@ -31,6 +31,12 @@ macOS blocks the first launch because the app is not notarized by Apple. Allow i
 - **Healing brush:** paint over a spot, it is fixed when you let go.
 - **Before/after split, undo, reset**, 8 and 16 bit, TIFF, PNG, JPEG and HEIC.
 - English, German, French, Spanish, Italian and Dutch. Light and dark mode follow the system.
+
+## Updates and privacy
+
+The app uses the internet only to check for updates. *Pinselo > Check for Updates …* asks GitHub for the latest version
+number and links to the download. A daily check is off by default, you can turn it on in *About Pinselo*. No images and no
+usage data are sent. As with any web request, GitHub sees your IP address.
 
 ## Shortcuts
 
@@ -60,7 +66,10 @@ macOS blocks the first launch because the app is not notarized by Apple. Allow i
 
 - LaMa works at 768 x 768 pixels per area. Large holes in high-resolution images come out softer than their surroundings.
 - The automatic mode finds blemishes and dust, not larger objects. It cannot tell moles from blemishes.
-- Automatic detection has been tested on drawn test images, not on a wide range of real portraits.
+- Automatic portrait retouching has been checked on 14 real portraits with different skin tones, beards, glasses and light.
+- Smoothing can soften freckles. Lower *Smoothing* or use the correction brush to bring them back.
+- Without a face in the image, skin-colored surfaces such as brick walls can be mistaken for skin.
+- Keep your originals: saving over the source file replaces it.
 - The translations have not been reviewed by native speakers.
 
 ## Build

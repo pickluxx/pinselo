@@ -4,19 +4,19 @@
 
 [English](README.md) · **Deutsch**
 
-> **Beta 0.1.0-beta.7**. Bitte nur mit Kopien deiner Fotos arbeiten.
+**Version 1.0.0** · [Download](https://github.com/pickluxx/pinselo/releases/latest) · [Problem melden](https://github.com/pickluxx/pinselo/issues)
 
 ![Pinselo mit einer markierten Stelle](docs/screenshot-de.png)
 
 Mac-App zum Entfernen von Objekten und zum Retuschieren von Haut. Alles rechnet auf dem eigenen
-Mac, die App baut keine Internetverbindung auf. Sie ist in Swift geschrieben und nutzt nur Apple-Frameworks.
+Mac, deine Bilder verlassen ihn nie. Die App ist in Swift geschrieben und nutzt nur Apple-Frameworks.
 Einziger fremder Bestandteil ist das KI-Modell LaMa, es steckt fertig umgewandelt in der App.
 
 ## Installieren
 
 Voraussetzung: Mac mit Apple Silicon, macOS 13 oder neuer.
 
-1. `Pinselo-0.1.0-beta.7.dmg` aus den [Releases](https://github.com/pickluxx/pinselo/releases) laden und öffnen.
+1. `Pinselo-1.0.0.dmg` aus den [Releases](https://github.com/pickluxx/pinselo/releases) laden und öffnen.
 2. **Pinselo** auf **Applications** (Programme) ziehen.
 
 Beim ersten Start blockiert macOS die App, weil die App nicht bei Apple notarisiert ist.
@@ -70,6 +70,12 @@ Entfernen: App in den Papierkorb legen.
 | Cmd + O, Cmd + S | Öffnen, sichern unter |
 | Esc | Berechnung stoppen |
 
+## Updates und Datenschutz
+
+Die App nutzt das Internet nur für die Suche nach Updates. *Pinselo > Nach Updates suchen …* fragt bei GitHub die neueste
+Versionsnummer ab und führt zum Download. Die tägliche Suche ist anfangs aus und lässt sich unter *Über Pinselo* einschalten.
+Bilder oder Nutzungsdaten werden nicht übertragen. Wie bei jeder Webanfrage sieht GitHub die IP-Adresse.
+
 ## Sprache und Darstellung
 
 Deutsch, Englisch, Französisch, Spanisch, Italienisch und Niederländisch. Die App folgt der
@@ -86,6 +92,11 @@ und *Kontrast erhöhen*.
 - Die Hautretusche ist eine Frequenztrennung, kein generatives Gesichtsmodell.
 - Die Automatik erkennt keine größeren störenden Objekte wie Personen oder Kabel. Diese von Hand
   übermalen. Flecken direkt an Augen, Brauen und Lippen lässt sie stehen.
+
+- Die Porträt-Automatik ist an 14 echten Porträts mit verschiedenen Hauttönen, Bart, Brille und Licht geprüft.
+- Beim Glätten können Sommersprossen schwächer werden. Weniger *Glättung* oder der Korrekturpinsel holt sie zurück.
+- Ohne Gesicht im Bild kann die App hautfarbene Flächen wie Ziegelmauern für Haut halten.
+- Originale behalten: Wer unter demselben Namen sichert, ersetzt die Datei.
 
 ## Photoshop-Plugin (experimentell)
 

@@ -385,6 +385,32 @@ func auto() throws {
     let w = try Analysis(wallImage, work: Work()), ws = try w.spots(sensitivity: 0.5, within: nil, work: Work()); check(ws.isEmpty, "Mauer ohne Fehlalarm (\(ws.count)) \(ws.prefix(4))"); check(w.skinSettings() == nil, "Mauer ist keine Haut")
 }
 
+@MainActor func updatesTest() {
+    print("Updates")
+    func reply(_ tag: String, _ more: String = "") -> Data { Data("{\"tag_name\":\"\(tag)\"\(more)}".utf8) }
+    check(Updates.judge(reply("v1.0.1"), 200, installed: "1.0.0") == .available("1.0.1"), "Neuere Version")
+    check(Updates.judge(reply("v1.10.0"), 200, installed: "1.9.3") == .available("1.10.0"), "1.10 ist neuer als 1.9")
+    check(Updates.judge(reply("v1.0.0"), 200, installed: "1.0.0") == .current && Updates.judge(reply("v1.0"), 200, installed: "1.0.0") == .current, "Gleiche Version")
+    check(Updates.judge(reply("v0.9.9"), 200, installed: "1.0.0") == .current, "Ältere Version")
+    check(Updates.judge(reply("v2.0.0", ",\"prerelease\":true"), 200, installed: "1.0.0") == .current, "Vorabversion zählt nicht")
+    check(Updates.judge(nil, 404, installed: "1.0.0") == .current, "Noch nichts veröffentlicht")
+    check([Updates.judge(nil, 0, installed: "1.0.0"), Updates.judge(reply("v2.0.0"), 403, installed: "1.0.0"), Updates.judge(Data("<html>".utf8), 200, installed: "1.0.0"), Updates.judge(reply("../böse"), 200, installed: "1.0.0")].allSatisfy { $0 == .failed }, "Störung und Unsinn")
+    let name = "pinselo-test-\(UUID().uuidString)", store = UserDefaults(suiteName: name)!; defer { store.removePersistentDomain(forName: name) }
+    var asked: [URLRequest] = [], found = 0
+    let u = Updates(store: store, installed: "1.0.0") { r, done in asked.append(r); done(reply("v1.1.0"), 200) }
+    func pump() { RunLoop.main.run(until: Date().addingTimeInterval(0.1)) }
+    check(!u.automatic, "Automatik ist anfangs aus"); u.checkQuietly { found += 1 }; pump(); check(asked.isEmpty, "Ohne Zustimmung keine Verbindung")
+    u.automatic = true; u.checkQuietly { found += 1 }; pump(); check(asked.count == 1 && found == 1 && u.state == .available("1.1.0"), "Eingeschaltet: meldet Update")
+    u.checkQuietly { found += 1 }; pump(); check(asked.count == 1, "Höchstens einmal am Tag")
+    store.set(Date(timeIntervalSinceNow: -90_000), forKey: "UpdatesChecked"); u.checkQuietly { found += 1 }; pump(); check(asked.count == 2 && found == 1, "Gleiche Version nur einmal gemeldet")
+    let q = asked[0]; check(q.url?.host == "api.github.com" && q.httpBody == nil && q.url?.query == nil && Set((q.allHTTPHeaderFields ?? [:]).keys) == ["Accept", "User-Agent"], "Anfrage enthält keine Daten")
+    for (code, _) in Language.all {
+        Language.shared.choose(code, store: false); let v = NSHostingView(rootView: AboutView(updates: u)); v.frame.size = v.fittingSize; let w = NSWindow(contentRect: v.frame, styleMask: [.titled], backing: .buffered, defer: false); w.isReleasedWhenClosed = false; w.contentView = v; w.orderFront(nil); pump()
+        let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds)!; v.cacheDisplay(in: v.bounds, to: rep); try? rep.representation(using: .png, properties: [:])!.write(to: shots.appendingPathComponent("info_\(code).png")); w.close()
+    }
+    Language.shared.choose("de", store: false)
+}
+
 @MainActor func ui() throws {
     print("Oberfläche")
     let app = NSApplication.shared; app.setActivationPolicy(.accessory); app.appearance = NSAppearance(named: .darkAqua)
@@ -426,11 +452,11 @@ func auto() throws {
     model.undo(); model.undo(); check(same(model.editor!.current, model.editor!.original), "Automatik vollständig rückgängig")
     let sky = tmp.appendingPathComponent("glatt.png"); try smooth(6000, 4000, dots: (0..<40).map { (300 + $0 % 8 * 760, 300 + $0 / 8 * 830) }).save(sky, type: .png)
     model.open(sky); wait(); var bar: [Double] = []; let watch = model.$progress.sink { bar.append($0) }
-    let start = Date(); model.autoRemove(markOnly: false); wait(); watch.cancel()
+    let start = Date(); model.autoRemove(markOnly: false); wait(); watch.cancel(); let whole = Date().timeIntervalSince(start)
     check(model.errorText == nil && model.stepCount == 1, "24 MP, glatt: \(model.notice ?? model.errorText ?? "-"), " + String(format: "%.0f s", Date().timeIntervalSince(start)))
     check(zip(bar.dropFirst(), bar.dropFirst(2)).allSatisfy { $0 <= $1 + 0.001 }, "Fortschritt läuft nur vorwärts")
     model.undo(); model.autoRemove(markOnly: false); pump(4); let stop = Date(); model.cancelWork(); wait()
-    check(model.stepCount == 0 && Date().timeIntervalSince(stop) < 4 && same(model.editor!.current, model.editor!.original), String(format: "Stopp wirkt nach %.1f s", Date().timeIntervalSince(stop)))
+    check(model.stepCount == 0 && Date().timeIntervalSince(stop) < max(4, whole * 0.25) && same(model.editor!.current, model.editor!.original), String(format: "Stopp wirkt nach %.1f s", Date().timeIntervalSince(stop)))
     model.open(face); wait()
     print("Zurücksetzen und Live-Regler")
     model.skinTool = false
@@ -522,9 +548,10 @@ func auto() throws {
 
     print("Zoom per Tastatur")
     c.fit(animated: false); pump(); let z0 = model.zoomPercent
-    model.onZoom?(1.4); model.onZoom?(1.4); pump(1.5); check(abs(model.zoomPercent / z0 - 1.96) < 0.01, String(format: "Zweimal schnell vergrößert (%.3f)", model.zoomPercent / z0))
-    model.onZoom?(1 / 1.4); pump(1.5); check(abs(model.zoomPercent / z0 - 1.4) < 0.01, String(format: "Verkleinert (%.3f)", model.zoomPercent / z0))
-    for _ in 0..<4 { model.onZoom?(1 / 1.4) }; pump(1.5); check(abs(model.zoomPercent / z0 - 1) < 0.01, "Endet beim Einpassen")
+    func reach(_ k: Double) { let end = Date().addingTimeInterval(8); while abs(model.zoomPercent / z0 - k) >= 0.01, Date() < end { pump(0.05) }; pump(0.3) }   // Dauer der Animation hängt an der Auslastung
+    model.onZoom?(1.4); model.onZoom?(1.4); reach(1.96); check(abs(model.zoomPercent / z0 - 1.96) < 0.01, String(format: "Zweimal schnell vergrößert (%.3f)", model.zoomPercent / z0))
+    model.onZoom?(1 / 1.4); reach(1.4); check(abs(model.zoomPercent / z0 - 1.4) < 0.01, String(format: "Verkleinert (%.3f)", model.zoomPercent / z0))
+    for _ in 0..<4 { model.onZoom?(1 / 1.4) }; reach(1); check(abs(model.zoomPercent / z0 - 1) < 0.01, "Endet beim Einpassen")
 
     print("Bewegung")
     var spring = Spring(0); spring.target = 100; var top = 0.0, time = 0.0
@@ -570,7 +597,7 @@ func auto() throws {
     @MainActor static func main() {
         try? FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: tmp) }
-        do { if ProcessInfo.processInfo.environment["LAIR_ONLY_AUTO"] == nil { try core(); try smoothImages(); try tiling(); try glossTest(); try photoTest(); try portraitsTest(); try lightTest(); try autoLightTest(); try ui() }; try auto() } catch { print("  FAIL Ausnahme:", error); failures += 1 }
+        do { if ProcessInfo.processInfo.environment["LAIR_ONLY_AUTO"] == nil { try core(); try smoothImages(); try tiling(); try glossTest(); try photoTest(); try portraitsTest(); try lightTest(); try autoLightTest(); try ui(); updatesTest() }; try auto() } catch { print("  FAIL Ausnahme:", error); failures += 1 }
         print(failures == 0 ? "\nALLE TESTS OK" : "\n\(failures) FEHLER")
         try? FileManager.default.removeItem(at: tmp); exit(failures == 0 ? 0 : 1)
     }

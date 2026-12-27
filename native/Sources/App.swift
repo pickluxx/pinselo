@@ -36,6 +36,8 @@ enum Main {
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuItemValidation {
     let model = EditorModel()
+    let updates = Updates()
+    private(set) var about: NSWindow?
     private let session: PluginSession?
     private(set) var window: NSWindow!
 
@@ -59,13 +61,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             self?.window.subtitle = url == nil ? "" : "Pinselo"
             self?.window.representedURL = url
         }
-        model.onLanguage = { [weak self] in NSApp.mainMenu = self?.makeMenu() }
+        model.onLanguage = { [weak self] in NSApp.mainMenu = self?.makeMenu(); self?.about?.title = L(.about) }
     }
 
     func applicationDidFinishLaunching(_ note: Notification) {
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
-        if let session { model.open(session) }
+        if let session { model.open(session) } else { updates.checkQuietly { [weak self] in self?.showAbout() } }
     }
 
     func application(_ app: NSApplication, open urls: [URL]) {
@@ -88,6 +90,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     // MARK: Menü
 
+    @objc func showAbout() {
+        if about == nil {
+            let w = NSWindow(contentViewController: NSHostingController(rootView: AboutView(updates: updates)))
+            w.styleMask = [.titled, .closable]
+            w.isReleasedWhenClosed = false
+            w.title = L(.about)
+            w.center()
+            about = w
+        }
+        about?.makeKeyAndOrderFront(nil)
+    }
+    @objc func checkUpdates() { showAbout(); updates.check() }
+    @objc func openProject() { NSWorkspace.shared.open(Updates.project) }
+    @objc func openIssues() { NSWorkspace.shared.open(Updates.issues) }
     @objc func openImage() { model.openPanel() }
     @objc func saveAs() { model.saveAs() }
     @objc func undoStep() { model.undo() }
@@ -148,7 +164,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
         languages.submenu = list
         add("Pinselo", [
-            item(L(.about), #selector(NSApplication.orderFrontStandardAboutPanel(_:)), "", own: false), .separator(), languages, .separator(),
+            item(L(.about), #selector(showAbout), ""), item(L(.checkUpdates) + " …", #selector(checkUpdates), ""), .separator(), languages, .separator(),
             item(L(.hide), #selector(NSApplication.hide(_:)), "h", own: false), .separator(),
             item(L(.quit), #selector(NSApplication.terminate(_:)), "q", own: false)])
         add(L(.file), [item(L(.open), #selector(openImage), "o"), item(L(.saveAs), #selector(saveAs), "s"), .separator(),
@@ -167,7 +183,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         plain.isHidden = true
         plain.allowsKeyEquivalentWhenHidden = true
         add(L(.viewMenu), [item(L(.zoomIn), #selector(zoomIn), "+"), plain, item(L(.zoomOut), #selector(zoomOut), "-"), .separator(), item(L(.fit), #selector(fit), "0"), item(L(.actualSize), #selector(actualSize), "1")])
-        add(L(.help), [item(L(.shortcuts), #selector(shortcuts), "/")])
+        add(L(.help), [item(L(.shortcuts), #selector(shortcuts), "/"), .separator(), item(L(.onGitHub), #selector(openProject), ""), item(L(.reportIssue), #selector(openIssues), "")])
         return bar
     }
 }
