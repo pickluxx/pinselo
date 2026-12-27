@@ -24,7 +24,7 @@ iconutil -c icns "$WORK/AppIcon.iconset" -o "$APP/Contents/Resources/AppIcon.icn
 
 echo "==> Signieren"
 xattr -cr "$APP"
-cp "$ROOT/THIRD_PARTY_NOTICES.md" "$ROOT/licenses/LaMa-LICENSE.txt" "$APP/Contents/Resources/"
+cp "$ROOT/LICENSE" "$ROOT/THIRD_PARTY_NOTICES.md" "$ROOT/licenses/LaMa-LICENSE.txt" "$APP/Contents/Resources/"
 codesign --force --sign - "$APP"
 codesign --verify --strict "$APP"
 

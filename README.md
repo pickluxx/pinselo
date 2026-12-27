@@ -1,22 +1,24 @@
 <img src="docs/logo.png" width="128" alt="Pinselo logo">
 
-# Pinselo
+# Pinselo: free photo retouching app for Mac
 
 **English** · [Deutsch](README.de.md)
 
-Remove objects and retouch skin on your Mac. Everything runs locally and your images never leave your Mac.
+Pinselo is a free, open-source photo editor for macOS that **removes objects, pimples and blemishes** and **retouches
+portraits**. It smooths skin while keeping the pores, reduces shine and offers dodge & burn. The AI runs offline on your
+Mac: no account, no subscription, and your photos are never uploaded.
 
 **Version 1.0.1** · [Download](https://github.com/pickluxx/pinselo/releases/latest) · [Report a problem](https://github.com/pickluxx/pinselo/issues)
 
-![Portrait retouching in the before and after view](docs/portrait-en.jpg)
+![Portrait retouching on a Mac with Pinselo, before and after view](docs/portrait-en.jpg)
 
 Two clicks, no manual work: *Remove Blemishes*, then *Retouch Portrait*.
 
 | Before | After |
 |---|---|
-| ![Before](docs/face-1-before.jpg) | ![After](docs/face-1-after.jpg) |
-| ![Before](docs/face-2-before.jpg) | ![After](docs/face-2-after.jpg) |
-| ![Before](docs/face-3-before.jpg) | ![After](docs/face-3-after.jpg) |
+| ![Portrait of a man with pimples before retouching](docs/face-1-before.jpg) | ![The same portrait with pimples removed](docs/face-1-after.jpg) |
+| ![Portrait of a woman with blemishes and shiny skin](docs/face-2-before.jpg) | ![The same portrait after skin retouching](docs/face-2-after.jpg) |
+| ![Portrait of an older woman before retouching](docs/face-3-before.jpg) | ![The same portrait with natural skin texture kept](docs/face-3-after.jpg) |
 
 | Remove blemishes automatically | Dodge & Burn |
 |---|---|
@@ -26,7 +28,7 @@ Two clicks, no manual work: *Remove Blemishes*, then *Retouch Portrait*.
 
 *The people in the screenshots are AI-generated.*
 
-## Install
+## Download and install
 
 Requires a Mac with Apple silicon and macOS 13 or later. Tested on macOS 27 only so far.
 
@@ -78,6 +80,18 @@ usage data are sent. As with any web request, GitHub sees your IP address.
 | Cmd + O, Cmd + S | Open, save as |
 | Esc | Stop processing |
 
+## Questions
+
+**Is Pinselo free?** Yes. It is open source under the MIT license, without ads, account or subscription.
+
+**Are my photos uploaded?** No. All processing happens on your Mac and works without internet.
+
+**How do I remove an object or person from a photo?** Open the photo, paint over the object and click *Remove*.
+
+**Do I need Photoshop?** No. Pinselo is a standalone Mac app.
+
+**Does it run on Intel Macs or Windows?** No, only on Macs with Apple silicon (M1 or later).
+
 ## Known limits
 
 - LaMa works at 768 x 768 pixels per area. Large holes in high-resolution images come out softer than their surroundings.
@@ -101,4 +115,7 @@ Only the Xcode Command Line Tools are needed:
 The Photoshop filter in `plugin` is experimental. It needs the Adobe Photoshop SDK and has only been tested against a
 simulated host, never in Photoshop. See [README.de.md](README.de.md#photoshop-plugin-experimentell).
 
-Third-party components: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+## License
+
+Pinselo is released under the [MIT license](LICENSE). Third-party components, including the LaMa model, keep their own
+licenses: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

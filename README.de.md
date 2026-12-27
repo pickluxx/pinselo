@@ -1,20 +1,24 @@
 <img src="docs/logo.png" width="128" alt="Pinselo-Logo">
 
-# Pinselo
+# Pinselo: kostenlose Bildbearbeitung und Porträt-Retusche für den Mac
 
 [English](README.md) · **Deutsch**
 
+Pinselo ist eine kostenlose Open-Source-App für macOS, die **Objekte, Pickel und Hautunreinheiten aus Fotos entfernt** und
+**Porträts retuschiert**. Sie glättet Haut, ohne die Poren zu verlieren, reduziert Glanz und bietet Dodge & Burn. Die KI
+rechnet offline auf deinem Mac: kein Konto, kein Abo, und deine Fotos werden nie hochgeladen.
+
 **Version 1.0.1** · [Download](https://github.com/pickluxx/pinselo/releases/latest) · [Problem melden](https://github.com/pickluxx/pinselo/issues)
 
-![Porträt-Retusche in der geteilten Ansicht](docs/portrait-de.jpg)
+![Porträt-Retusche am Mac mit Pinselo, Vorher und Nachher](docs/portrait-de.jpg)
 
 Zwei Klicks, nichts von Hand: *Flecken entfernen*, dann *Porträt retuschieren*.
 
 | Vorher | Nachher |
 |---|---|
-| ![Vorher](docs/face-1-before.jpg) | ![Nachher](docs/face-1-after.jpg) |
-| ![Vorher](docs/face-2-before.jpg) | ![Nachher](docs/face-2-after.jpg) |
-| ![Vorher](docs/face-3-before.jpg) | ![Nachher](docs/face-3-after.jpg) |
+| ![Porträt eines Mannes mit Pickeln vor der Retusche](docs/face-1-before.jpg) | ![Dasselbe Porträt mit entfernten Pickeln](docs/face-1-after.jpg) |
+| ![Porträt einer Frau mit Hautunreinheiten und glänzender Haut](docs/face-2-before.jpg) | ![Dasselbe Porträt nach der Hautretusche](docs/face-2-after.jpg) |
+| ![Porträt einer älteren Frau vor der Retusche](docs/face-3-before.jpg) | ![Dasselbe Porträt mit natürlicher Hautstruktur](docs/face-3-after.jpg) |
 
 | Flecken automatisch entfernen | Dodge & Burn |
 |---|---|
@@ -24,11 +28,10 @@ Zwei Klicks, nichts von Hand: *Flecken entfernen*, dann *Porträt retuschieren*.
 
 *Die Personen auf den Bildschirmfotos sind KI-generiert.*
 
-Mac-App zum Entfernen von Objekten und zum Retuschieren von Haut. Alles rechnet auf dem eigenen
-Mac, deine Bilder verlassen ihn nie. Die App ist in Swift geschrieben und nutzt nur Apple-Frameworks.
-Einziger fremder Bestandteil ist das KI-Modell LaMa, es steckt fertig umgewandelt in der App.
+Die App ist in Swift geschrieben und nutzt nur Apple-Frameworks. Einziger fremder Bestandteil ist das KI-Modell LaMa,
+es steckt fertig umgewandelt in der App.
 
-## Installieren
+## Download und Installation
 
 Voraussetzung: Mac mit Apple Silicon, macOS 13 oder neuer.
 
@@ -101,6 +104,18 @@ Systemsprache, umstellen geht über das Globus-Symbol oben rechts oder im App-Me
 Hell und Dunkel richten sich nach dem System, ebenso *Bewegung reduzieren*, *Transparenz reduzieren*
 und *Kontrast erhöhen*.
 
+## Häufige Fragen
+
+**Ist Pinselo kostenlos?** Ja. Die App ist Open Source unter der MIT-Lizenz, ohne Werbung, Konto oder Abo.
+
+**Werden meine Fotos hochgeladen?** Nein. Alles rechnet auf deinem Mac und funktioniert ohne Internet.
+
+**Wie entferne ich ein Objekt oder eine Person aus einem Foto?** Foto öffnen, Objekt übermalen, *Entfernen* klicken.
+
+**Brauche ich Photoshop?** Nein. Pinselo ist eine eigenständige Mac-App.
+
+**Läuft Pinselo auf Intel-Macs oder Windows?** Nein, nur auf Macs mit Apple Silicon (ab M1).
+
 ## Grenzen
 
 - Bei vielen Punkten im Gesicht entfernt die Automatik rote Pickel und lässt braune Sommersprossen stehen. In
@@ -110,7 +125,6 @@ und *Kontrast erhöhen*.
 - Die Hautretusche ist eine Frequenztrennung, kein generatives Gesichtsmodell.
 - Die Automatik erkennt keine größeren störenden Objekte wie Personen oder Kabel. Diese von Hand
   übermalen. Flecken direkt an Augen, Brauen und Lippen lässt sie stehen.
-
 - Die Porträt-Automatik ist an 14 echten Porträts mit verschiedenen Hauttönen, Bart, Brille und Licht geprüft.
 - Beim Glätten können Sommersprossen schwächer werden. Weniger *Glättung* oder der Korrekturpinsel holt sie zurück.
 - Ohne Gesicht im Bild kann die App hautfarbene Flächen wie Ziegelmauern für Haut halten.
@@ -150,4 +164,7 @@ Dafür genügen die Xcode Command Line Tools:
 `native/Sources` enthält die App, `native/Model` das Core-ML-Modell, `plugin` den Photoshop-Filter.
 `scripts/run_plugin_tests.sh` prüft das Plugin ohne Photoshop.
 
-Fremde Bestandteile: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+## Lizenz
+
+Pinselo steht unter der [MIT-Lizenz](LICENSE). Fremde Bestandteile wie das LaMa-Modell behalten ihre eigenen Lizenzen:
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
