@@ -130,15 +130,18 @@ final class Gloss {
     private let scale: Double
     private var delta: [Plane] = []                 // Farbänderung bei voller Stärke, in kleiner Auflösung
 
-    init(_ image: PixelImage) {
+    init(_ image: PixelImage, _ tone: SkinTone?) {
         let rgb = Analysis.shrink(image, to: 1200), n = rgb[0].count, (w, h) = (rgb[0].width, rgb[0].height)
         scale = Double(image.width) / Double(w)
         func light(_ v: [Plane]) -> Plane { v[0].map { 0.299 * v[0].p[$0] + 0.587 * v[1].p[$0] + 0.114 * v[2].p[$0] } }
         let sharp = light(rgb), soft = rgb.map { Filters.gauss($0, 1.5) }, luma = light(soft)
+        func place(_ i: Int) -> (Float, Float) { ((Float(i % w) + 0.5) / Float(w), (Float(i / w) + 0.5) / Float(h)) }
+        // Mit Gesicht zählt nur dessen Umgebung: Glanz auf Wänden oder Kleidung geht die Haut nichts an.
+        let near = tone.map { t in luma.map { let (u, v) = place($0); return min(1, max(0, 2.2 - t.distance(u, v))) } }
         let skin = luma.map { i -> Float in
-            let cr = (soft[0].p[i] - luma.p[i]) * 0.713 + 0.5, cb = (soft[2].p[i] - luma.p[i]) * 0.564 + 0.5
-            let d = (pow((cr - 0.6) / 0.095, 2) + pow((cb - 0.4) / 0.115, 2)).squareRoot()
-            return min(1, max(0, (1.25 - d) / 0.5)) * min(1, luma.p[i] / 0.15)
+            guard let tone else { return SkinTone.usual(soft[0].p[i], soft[2].p[i], luma.p[i]) }
+            let (u, v) = place(i)
+            return tone.probability(soft[0].p[i], soft[1].p[i], soft[2].p[i], u, v) * near!.p[i]
         }
         delta = rgb.map { _ in Plane(w, h) }
         let sure = (0..<n).filter { skin.p[$0] > 0.6 && luma.p[$0] > 0.2 }
@@ -159,7 +162,9 @@ final class Gloss {
         let r = max(2, Int(sigma * 0.8)), wide = Filters.maximum(skin, r), shrunk = Filters.maximum(wide.map { 1 - wide.p[$0] }, r)
         let found = luma.map { i -> Float in
             let pale = min(1, max(0, 0.95 - color.p[i] / max(0.05, usual.p[i])) * 4), bright = min(1, max(0, (luma.p[i] / max(0.05, level.p[i]) - 1.02) / 0.08))
-            return pale * bright * min(1, max(0, (0.7 - shrunk.p[i]) / 0.4)) * (1 - hair.p[i])
+            // Am Gesicht gemessene Haut schließt weißen Glanz schon ein. Dann bleibt weiße Kleidung am Hals außen vor.
+            let enclosed = tone != nil ? skin.p[i] : min(1, max(0, (0.7 - shrunk.p[i]) / 0.4))
+            return pale * bright * enclosed * (1 - hair.p[i])
         }
         // Etwas größer als die Fundstelle, damit der Rand wirklich matt ist.
         let area = Filters.gauss(Filters.maximum(found, max(2, Int(sigma * 0.12))), max(1.5, sigma * 0.08))
@@ -170,8 +175,14 @@ final class Gloss {
             return warm * skin.p[i] * (1 - hair.p[i]) * pow(1 - min(1, area.p[i]), 4) * (q > 0.82 && q < 1.35 ? 1 : 0)
         }
         let fill = soft.map { Filters.gauss(Gloss.fill($0, weight), max(1, sigma * 0.06)) }, target = light(fill)
+        // Glanz sind einzelne Stellen. Ist das halbe Gesicht hell und blass, ist es Sonnenlicht und bleibt.
+        let covered = (0..<n).reduce(Float(0)) { $0 + min(1, area.p[$1]) * skin.p[$1] } / max(1, (0..<n).reduce(Float(0)) { $0 + skin.p[$1] })
+        let local = min(1, max(0, (0.5 - covered) / 0.2))
+        let own = tone == nil ? nil : Filters.gauss(skin, max(1, sigma * 0.06))
         for i in 0..<n where area.p[i] > 0.004 {
-            let k = min(1, area.p[i]) * 0.85 * min(1, max(0, (luma.p[i] - target.p[i]) / 0.03))       // nur abdunkeln, Rest an Licht lassen
+            let drop = max(0, luma.p[i] - target.p[i]) / max(0.05, luma.p[i])
+            // Nur abdunkeln, höchstens um gut ein Fünftel, und einen Rest an Licht lassen.
+            let k = local * min(1, (own?.p[i] ?? 1) * 1.4) * min(1, area.p[i]) * 0.85 * min(1, max(0, (luma.p[i] - target.p[i]) / 0.03)) / max(1, drop / 0.22)
             for c in 0..<3 { delta[c].p[i] = (fill[c].p[i] - soft[c].p[i]) * k }
         }
     }
@@ -469,7 +480,8 @@ enum Engine {
                 tiles.append(Region(x0: x, y0: y, x1: min(x + tile, area.x1), y1: min(y + tile, area.y1)))
             }
         }
-        let gloss = s.shine > 0 ? Gloss(image) : nil, matte = Float(s.shine) / 100
+        let tone = s.skinOnly || s.shine > 0 ? SkinTone(image, Analysis.shrink(image, to: 1200)) : nil
+        let gloss = s.shine > 0 ? Gloss(image, tone) : nil, matte = Float(s.shine) / 100
         let lock = NSLock()
         var done = 0
         original.withUnsafeBufferPointer { src in
@@ -495,11 +507,9 @@ enum Engine {
                     let flat = Filters.box(peak.map { min(1, max(0, (0.07 - peak.p[$0].squareRoot()) / 0.03)) }, max(1, r / 3))
                     let weight: Plane
                     if s.skinOnly {
-                        // Weiche Ellipse um den üblichen Hautbereich in Cr/Cb.
                         weight = Filters.gauss(luma.map { i in
-                            let cr = (R[i] - luma.p[i]) * 0.713 + 0.5, cb = (B[i] - luma.p[i]) * 0.564 + 0.5
-                            let d = (pow((cr - 0.6) / 0.095, 2) + pow((cb - 0.4) / 0.115, 2)).squareRoot()
-                            return min(1, max(0, (1.25 - d) / 0.5)) * min(1, luma.p[i] / 0.12)
+                            guard let tone else { return SkinTone.usual(R[i], B[i], luma.p[i]) }
+                            return tone.probability(R[i], G[i], B[i], (Float(o.x0 + i % o.width) + 0.5) / Float(image.width), (Float(o.y0 + i / o.width) + 0.5) / Float(image.height))
                         }, feather)
                     } else { weight = luma.map { _ in 1 } }
 

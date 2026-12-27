@@ -280,6 +280,29 @@ func photoTest() throws {
     print("Echtes Foto (nur lokal)"); try shineMatches(try PixelImage.load(URL(fileURLWithPath: path)), "Foto")
 }
 
+/// Freie Porträts (CC0) mit verschiedener Haut, Bart, Brille, weißer Kleidung und hartem Licht. Nur lokal.
+func portraitsTest() throws {
+    guard let dir = ProcessInfo.processInfo.environment["PINSELO_PORTRAITS"],
+          let names = try? FileManager.default.contentsOfDirectory(atPath: dir).filter({ $0.hasSuffix(".jpg") }).sorted(), !names.isEmpty else { return print("Porträts: übersprungen (PINSELO_PORTRAITS)") }
+    print("Porträts (nur lokal)")
+    for name in names { try autoreleasepool {
+        let im = try PixelImage.load(URL(fileURLWithPath: dir + "/" + name)), a = try Analysis(im, work: Work())
+        guard let f = a.faces.max(by: { $0.width < $1.width }), var s = a.skinSettings() else { return check(false, "\(name): Gesicht und Haut erkannt") }
+        let spots = try a.spots(sensitivity: 0.5, within: nil, work: Work())
+        s.shine = 100; let out = im.copy(); try Engine.apply(Step(tool: .skin(s), mask: a.portraitMask(within: nil)), to: out, work: Work())
+        func l(_ i: PixelImage, _ x: Int, _ y: Int) -> Double { let p = i.at(x, y); return (0.299 * Double(p[0]) + 0.587 * Double(p[1]) + 0.114 * Double(p[2])) / 65535 }
+        var before = 0.0, after = 0.0, tinted = 0.0, white = 0.0; let step = max(1, im.width / 700)
+        for y in stride(from: 0, to: im.height, by: step) { for x in stride(from: 0, to: im.width, by: step) {
+            let u = (Double(x) / a.scale - f.midX) / f.width, v = (Double(y) / a.scale - f.midY) / f.height
+            if abs(u) < 0.35, abs(v) < 0.4 { before += l(im, x, y); after += l(out, x, y) }
+            let p = im.at(x, y), q = out.at(x, y), top = Int(max(p[0], p[1], p[2])), low = Int(min(p[0], p[1], p[2]))
+            if u * u / 0.7 + v * v / 0.9 > 1, top > 39000, top - low < top / 12 { white += 1; if (0..<3).contains(where: { abs(Int(p[$0]) - Int(q[$0])) > 1600 }) { tinted += 1 } }
+        } }
+        let kept = after / before, share = white > 200 ? tinted / white : 0
+        check(kept > 0.93 && kept < 1.05 && share < 0.02 && spots.count <= 45, String(format: "%@: Gesicht %.0f %% so hell, %.1f %% der hellen Umgebung verfärbt, %d Flecken", name, kept * 100, share * 100, spots.count))
+    } }
+}
+
 /// Gezeichnetes Porträt mit Flecken an bekannten Stellen.
 func portrait(_ size: Int, spots: [(x: Double, y: Double, r: Double)], shine: [(x: Double, y: Double, r: Double, a: Double)] = []) -> PixelImage {
     let n = Double(size), space = CGColorSpace(name: CGColorSpace.sRGB)!
@@ -547,7 +570,7 @@ func auto() throws {
     @MainActor static func main() {
         try? FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: tmp) }
-        do { if ProcessInfo.processInfo.environment["LAIR_ONLY_AUTO"] == nil { try core(); try smoothImages(); try tiling(); try glossTest(); try photoTest(); try lightTest(); try autoLightTest(); try ui() }; try auto() } catch { print("  FAIL Ausnahme:", error); failures += 1 }
+        do { if ProcessInfo.processInfo.environment["LAIR_ONLY_AUTO"] == nil { try core(); try smoothImages(); try tiling(); try glossTest(); try photoTest(); try portraitsTest(); try lightTest(); try autoLightTest(); try ui() }; try auto() } catch { print("  FAIL Ausnahme:", error); failures += 1 }
         print(failures == 0 ? "\nALLE TESTS OK" : "\n\(failures) FEHLER")
         try? FileManager.default.removeItem(at: tmp); exit(failures == 0 ? 0 : 1)
     }

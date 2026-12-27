@@ -15,6 +15,7 @@ final class Analysis {
     private(set) var faces: [CGRect] = []   // in Analysepixeln
     private let protected: Mask             // Augen, Brauen, Lippen, Nasenlöcher
     private let person: Mask?
+    private let tone: SkinTone?
 
     init(_ image: PixelImage, work: Work) throws {
         self.image = image
@@ -95,13 +96,14 @@ final class Analysis {
         }
         protected = zones
 
+        let b = found.map { CGRect(x: $0.boundingBox.minX, y: 1 - $0.boundingBox.maxY, width: $0.boundingBox.width, height: $0.boundingBox.height) }
+        let measured = SkinTone(rgb, faces: b)
+        tone = measured
         let raw = Plane(w, h)
         for j in 0..<h { for i in 0..<w {
             let k = j * w + i
             if zones.data[k] > 0 { continue }
-            let cr = (R[k] - y.p[k]) * 0.713 + 0.5, cb = (B[k] - y.p[k]) * 0.564 + 0.5
-            let d = (pow((cr - 0.6) / 0.095, 2) + pow((cb - 0.4) / 0.115, 2)).squareRoot()
-            var v = min(1, max(0, (1.25 - d) / 0.5)) * min(1, y.p[k] / 0.15)
+            var v = measured?.probability(R[k], G[k], B[k], (Float(i) + 0.5) / Float(w), (Float(j) + 0.5) / Float(h)) ?? SkinTone.usual(R[k], B[k], y.p[k])
             if let p = personMask { v *= Float(p.row(min(p.height - 1, j * p.height / h))[min(p.width - 1, i * p.width / w)]) / 255 }
             raw.p[k] = v
         } }
@@ -128,7 +130,7 @@ final class Analysis {
         return out
     }
 
-    private static func picture(_ planes: [Plane]) -> CGImage? {
+    static func picture(_ planes: [Plane]) -> CGImage? {
         let (w, h) = (planes[0].width, planes[0].height)
         var bytes = Data(count: w * h * 4)
         bytes.withUnsafeMutableBytes { raw in
@@ -210,12 +212,17 @@ final class Analysis {
             }
         }
         // Mehrfachtreffer aus den Größenstufen zusammenfassen, der deutlichste gewinnt.
-        var kept: [Spot] = []
+        var kept: [Spot] = [], scores: [Float] = []
         for candidate in found.sorted(by: { $0.score > $1.score }) {
             let c = candidate.spot
             if let k = kept.firstIndex(where: { hypot($0.x - c.x, $0.y - c.y) < max($0.radius, c.radius) }) {
                 kept[k].radius = max(kept[k].radius, min(c.radius, kept[k].radius * 1.4))
-            } else if kept.count < 150 { kept.append(c) }
+            } else if kept.count < 150 { kept.append(c); scores.append(candidate.score) }
+        }
+        // Viele ähnliche Punkte sind Sommersprossen oder Bartstoppeln und gehören zur Person. Nur was heraussticht, ist ein Fleck.
+        if !dust, kept.count > 45 {
+            let usual = scores.sorted()[scores.count / 2], size = kept.map(\.radius).sorted()[kept.count / 2]
+            kept = zip(kept, scores).filter { $1 > usual * 2 || ($1 > usual * 1.3 && $0.radius > size * 1.8) }.prefix(25).map(\.0)
         }
         return kept
     }
@@ -264,7 +271,7 @@ final class Analysis {
         s.opacity = min(70, max(60, 60 + (unrest - 0.004) / 0.016 * 10)).rounded()
         s.texture = 100
         s.skinOnly = true
-        let shine = Gloss(image).amount { [self] x, y in
+        let shine = Gloss(image, tone).amount { [self] x, y in
             let i = min(height - 1, Int(Double(y) / scale)) * width + min(width - 1, Int(Double(x) / scale))
             return protected.data[i] == 0
         }
