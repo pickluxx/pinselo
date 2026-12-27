@@ -6,13 +6,23 @@
 
 Remove objects and retouch skin on your Mac. Everything runs locally and your images never leave your Mac.
 
-**Version 1.0.0** · [Download](https://github.com/pickluxx/pinselo/releases/latest) · [Report a problem](https://github.com/pickluxx/pinselo/issues)
+**Version 1.0.1** · [Download](https://github.com/pickluxx/pinselo/releases/latest) · [Report a problem](https://github.com/pickluxx/pinselo/issues)
 
-![Portrait retouching with the before and after view](docs/portrait-en.jpg)
+![Portrait retouching in the before and after view](docs/portrait-en.jpg)
 
-| Find blemishes automatically | Dodge & Burn |
+Two clicks, no manual work: *Remove Blemishes*, then *Retouch Portrait*.
+
+| Before | After |
 |---|---|
-| ![Blemishes marked by the automatic mode](docs/remove-en.jpg) | ![Dodge & Burn after the automatic mode](docs/dodge-burn-en.jpg) |
+| ![Before](docs/face-1-before.jpg) | ![After](docs/face-1-after.jpg) |
+| ![Before](docs/face-2-before.jpg) | ![After](docs/face-2-after.jpg) |
+| ![Before](docs/face-3-before.jpg) | ![After](docs/face-3-after.jpg) |
+
+| Remove blemishes automatically | Dodge & Burn |
+|---|---|
+| ![Remove blemishes automatically](docs/remove-en.jpg) | ![Dodge & Burn](docs/dodge-burn-en.jpg) |
+
+![Mark blemishes first and check them before removal](docs/mark-en.jpg)
 
 *The people in the screenshots are AI-generated.*
 
@@ -20,7 +30,7 @@ Remove objects and retouch skin on your Mac. Everything runs locally and your im
 
 Requires a Mac with Apple silicon and macOS 13 or later. Tested on macOS 27 only so far.
 
-1. Download `Pinselo-1.0.0.dmg` from [Releases](https://github.com/pickluxx/pinselo/releases) and open it.
+1. Download `Pinselo-1.0.1.dmg` from [Releases](https://github.com/pickluxx/pinselo/releases) and open it.
 2. Drag **Pinselo** to **Applications**.
 
 macOS blocks the first launch because the app is not notarized by Apple. Allow it under
@@ -72,6 +82,7 @@ usage data are sent. As with any web request, GitHub sees your IP address.
 
 - LaMa works at 768 x 768 pixels per area. Large holes in high-resolution images come out softer than their surroundings.
 - The automatic mode finds blemishes and dust, not larger objects. It cannot tell moles from blemishes.
+- If a face has many spots, it removes red pimples and leaves brown freckles. In overexposed photos it cannot tell them apart and leaves most spots.
 - Automatic portrait retouching has been checked on 14 real portraits with different skin tones, beards, glasses and light.
 - Smoothing can soften freckles. Lower *Smoothing* or use the correction brush to bring them back.
 - Without a face in the image, skin-colored surfaces such as brick walls can be mistaken for skin.

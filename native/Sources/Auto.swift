@@ -159,6 +159,26 @@ final class Analysis {
     /// Sucht rundliche Stellen, die dunkler oder röter sind als ihre ruhige Umgebung.
     /// Ohne Gesicht im Bild zählen auch dunkle Punkte auf sehr glatten Flächen (Sensorstaub).
     func spots(sensitivity: Double, within area: Mask?, work: Work) throws -> [Spot] {
+        let all = try candidates(sensitivity: sensitivity, within: area, work: work)
+        return faces.isEmpty ? all.map(\.spot) : Self.withoutFreckles(all)
+    }
+
+    /// Auswahl der Funde in einem Gesicht, die entfernt werden.
+    static func withoutFreckles(_ all: [Candidate]) -> [Spot] {
+        // Viele Punkte im Gesicht sind meist Sommersprossen oder Bartstoppeln und gehören zur Person. Sie sind in allen Farben
+        // dunkler. Bei Pickeln lässt Rot dagegen kaum nach. Ist Rot überstrahlt, sagt die Farbe nichts aus.
+        guard all.count > 45 else { return all.map(\.spot) }
+        func middle(_ v: [Float]) -> Float { v.sorted()[v.count / 2] }
+        let usual = middle(all.map(\.score)), size = Double(middle(all.map { Float($0.spot.radius) })), clipped = middle(all.map(\.bright)) > 0.86
+        let distinct = all.filter { $0.score > usual * 2 || ($0.score > usual * 1.3 && $0.spot.radius > size * 1.8) }.prefix(25).map(\.spot)
+        let pimples = clipped ? [] : all.filter { $0.red > 0.6 && $0.bright < 0.86 }.map(\.spot)
+        return distinct + pimples.filter { !distinct.contains($0) }
+    }
+
+    /// Fundstelle mit Farbe gegenüber der Umgebung, siehe `tint`.
+    struct Candidate { var spot: Spot, score: Float, red: Float, bright: Float }
+
+    func candidates(sensitivity: Double, within area: Mask?, work: Work) throws -> [Candidate] {
         let unit = Float(faces.map(\.width).max() ?? Double(max(width, height)) / 3)     // Bezugsgröße
         let dust = faces.isEmpty
         // Streng (0) bis empfindlich (1): nötiger Abstand zur Umgebung.
@@ -219,12 +239,26 @@ final class Analysis {
                 kept[k].radius = max(kept[k].radius, min(c.radius, kept[k].radius * 1.4))
             } else if kept.count < 150 { kept.append(c); scores.append(candidate.score) }
         }
-        // Viele ähnliche Punkte sind Sommersprossen oder Bartstoppeln und gehören zur Person. Nur was heraussticht, ist ein Fleck.
-        if !dust, kept.count > 45 {
-            let usual = scores.sorted()[scores.count / 2], size = kept.map(\.radius).sorted()[kept.count / 2]
-            kept = zip(kept, scores).filter { $1 > usual * 2 || ($1 > usual * 1.3 && $0.radius > size * 1.8) }.prefix(25).map(\.0)
+        return zip(kept, scores).map { spot, score in
+            let (red, bright) = tint(spot)
+            return Candidate(spot: spot, score: score, red: red, bright: bright)
         }
-        return kept
+    }
+
+    /// Farbe eines Flecks gegenüber dem Ring darum: Anteil, um den Rot weniger nachlässt als Grün (1 = rein rot, 0 = nur dunkler),
+    /// und wie hell Rot ringsum ist.
+    private func tint(_ s: Spot) -> (red: Float, bright: Float) {
+        let cx = s.x / scale, cy = s.y / scale, r = max(1.5, s.radius / scale)
+        var inner = [Float](repeating: 0, count: 3), outer = inner, n: Float = 0, m: Float = 0
+        let reach = Int(r * 2.2) + 2
+        for y in max(0, Int(cy) - reach)...min(height - 1, Int(cy) + reach) { for x in max(0, Int(cx) - reach)...min(width - 1, Int(cx) + reach) {
+            let d = hypot(Double(x) + 0.5 - cx, Double(y) + 0.5 - cy), i = y * width + x
+            if d < r * 0.5 { for c in 0..<3 { inner[c] += rgb[c].p[i] }; n += 1 }
+            else if d > r * 1.4, d < r * 2.2, skin.p[i] > 0.35 { for c in 0..<3 { outer[c] += rgb[c].p[i] }; m += 1 }
+        } }
+        guard n > 0, m > 0 else { return (0, 0) }
+        let drop = (0..<3).map { log(max(0.01, outer[$0] / m) / max(0.01, inner[$0] / n)) }
+        return (drop[1] > 0.005 ? 1 - drop[0] / drop[1] : 0, outer[0] / m)
     }
 
     /// Ein Fleck auf Haut liegt ringsum in Haut. Augen, Lippen und Nasenlöcher bleiben tabu.

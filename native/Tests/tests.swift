@@ -280,6 +280,35 @@ func photoTest() throws {
     print("Echtes Foto (nur lokal)"); try shineMatches(try PixelImage.load(URL(fileURLWithPath: path)), "Foto")
 }
 
+/// Viele Punkte im Gesicht: rote sind Pickel und werden gefunden, braune sind Sommersprossen und bleiben.
+func pimplesTest() throws {
+    print("Pickel und Sommersprossen")
+    var places: [(Int, Int)] = []
+    for j in 0..<8 { for i in 0..<11 {
+        let x = 300 + i * 40 + j % 2 * 18, y = 235 + j * 26
+        if y < 345, hypot(Double(x - 500) / 1.25, Double(y - 430)) < 215 { places.append((x, y)) }
+    } }
+    for j in 0..<6 { for i in 0..<4 { places.append((300 + i * 30, 520 + j * 26)); places.append((610 + i * 30, 520 + j * 26)) } }
+    func face(_ tint: [Double]) -> PixelImage {
+        let im = portrait(1000, spots: [])
+        for (cx, cy) in places { for y in cy - 9...cy + 9 { for x in cx - 9...cx + 9 {
+            let dx = Double(x - cx), dy = Double(y - cy), k = exp(-(dx * dx + dy * dy) / 18), p = im.at(x, y)
+            for c in 0..<3 { let f: Double = 1 - (1 - tint[c]) * k; p[c] = UInt16(Double(p[c]) * f) }
+        } } }
+        return im
+    }
+    for (name, tint, wanted) in [("Pickel", [0.97, 0.7, 0.72], true), ("Sommersprossen", [0.78, 0.7, 0.62], false)] {
+        // Vision erkennt das gemalte Gesicht mit Punkten nicht, darum die Regel direkt. Den ganzen Ablauf prüfen die Fotos.
+        let all = try Analysis(face(tint), work: Work()).candidates(sensitivity: 0.5, within: nil, work: Work()), n = Analysis.withoutFreckles(all).count
+        check(all.count > 45 && (wanted ? n > places.count * 7 / 10 : n < places.count / 10), "\(name): \(places.count) gemalt, \(all.count) gefunden, \(n) zum Entfernen")
+    }
+    guard let dir = ProcessInfo.processInfo.environment["PINSELO_BLEMISHES"], FileManager.default.fileExists(atPath: dir) else { return print("  KI-Porträts: übersprungen (PINSELO_BLEMISHES)") }
+    for name in try FileManager.default.contentsOfDirectory(atPath: dir).filter({ $0.hasSuffix(".png") }).sorted() {
+        let a = try Analysis(try PixelImage.load(URL(fileURLWithPath: dir + "/" + name)), work: Work()), n = try a.spots(sensitivity: 0.5, within: nil, work: Work()).count
+        check((25...60).contains(n), "\(name): \(n) Flecken")
+    }
+}
+
 /// Freie Porträts (CC0) mit verschiedener Haut, Bart, Brille, weißer Kleidung und hartem Licht. Nur lokal.
 func portraitsTest() throws {
     guard let dir = ProcessInfo.processInfo.environment["PINSELO_PORTRAITS"],
@@ -299,7 +328,7 @@ func portraitsTest() throws {
             if u * u / 0.7 + v * v / 0.9 > 1, top > 39000, top - low < top / 12 { white += 1; if (0..<3).contains(where: { abs(Int(p[$0]) - Int(q[$0])) > 1600 }) { tinted += 1 } }
         } }
         let kept = after / before, share = white > 200 ? tinted / white : 0
-        check(kept > 0.93 && kept < 1.05 && share < 0.02 && spots.count <= 45, String(format: "%@: Gesicht %.0f %% so hell, %.1f %% der hellen Umgebung verfärbt, %d Flecken", name, kept * 100, share * 100, spots.count))
+        check(kept > 0.93 && kept < 1.05 && share < 0.02 && spots.count <= (["sommersprossen.jpg", "dunkel_bart.jpg", "rotes_haar.jpg"].contains(name) ? 6 : 45), String(format: "%@: Gesicht %.0f %% so hell, %.1f %% der hellen Umgebung verfärbt, %d Flecken", name, kept * 100, share * 100, spots.count))
     } }
 }
 
@@ -597,7 +626,7 @@ func auto() throws {
     @MainActor static func main() {
         try? FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: tmp) }
-        do { if ProcessInfo.processInfo.environment["LAIR_ONLY_AUTO"] == nil { try core(); try smoothImages(); try tiling(); try glossTest(); try photoTest(); try portraitsTest(); try lightTest(); try autoLightTest(); try ui(); updatesTest() }; try auto() } catch { print("  FAIL Ausnahme:", error); failures += 1 }
+        do { if ProcessInfo.processInfo.environment["LAIR_ONLY_AUTO"] == nil { try core(); try smoothImages(); try tiling(); try glossTest(); try photoTest(); try portraitsTest(); try pimplesTest(); try lightTest(); try autoLightTest(); try ui(); updatesTest() }; try auto() } catch { print("  FAIL Ausnahme:", error); failures += 1 }
         print(failures == 0 ? "\nALLE TESTS OK" : "\n\(failures) FEHLER")
         try? FileManager.default.removeItem(at: tmp); exit(failures == 0 ? 0 : 1)
     }

@@ -4,13 +4,23 @@
 
 [English](README.md) · **Deutsch**
 
-**Version 1.0.0** · [Download](https://github.com/pickluxx/pinselo/releases/latest) · [Problem melden](https://github.com/pickluxx/pinselo/issues)
+**Version 1.0.1** · [Download](https://github.com/pickluxx/pinselo/releases/latest) · [Problem melden](https://github.com/pickluxx/pinselo/issues)
 
 ![Porträt-Retusche in der geteilten Ansicht](docs/portrait-de.jpg)
 
-| Flecken automatisch finden | Dodge & Burn |
+Zwei Klicks, nichts von Hand: *Flecken entfernen*, dann *Porträt retuschieren*.
+
+| Vorher | Nachher |
 |---|---|
-| ![Von der Automatik markierte Flecken](docs/remove-de.jpg) | ![Dodge & Burn nach der Automatik](docs/dodge-burn-de.jpg) |
+| ![Vorher](docs/face-1-before.jpg) | ![Nachher](docs/face-1-after.jpg) |
+| ![Vorher](docs/face-2-before.jpg) | ![Nachher](docs/face-2-after.jpg) |
+| ![Vorher](docs/face-3-before.jpg) | ![Nachher](docs/face-3-after.jpg) |
+
+| Flecken automatisch entfernen | Dodge & Burn |
+|---|---|
+| ![Flecken automatisch entfernen](docs/remove-de.jpg) | ![Dodge & Burn](docs/dodge-burn-de.jpg) |
+
+![Flecken erst markieren und vor dem Entfernen prüfen](docs/mark-de.jpg)
 
 *Die Personen auf den Bildschirmfotos sind KI-generiert.*
 
@@ -22,7 +32,7 @@ Einziger fremder Bestandteil ist das KI-Modell LaMa, es steckt fertig umgewandel
 
 Voraussetzung: Mac mit Apple Silicon, macOS 13 oder neuer.
 
-1. `Pinselo-1.0.0.dmg` aus den [Releases](https://github.com/pickluxx/pinselo/releases) laden und öffnen.
+1. `Pinselo-1.0.1.dmg` aus den [Releases](https://github.com/pickluxx/pinselo/releases) laden und öffnen.
 2. **Pinselo** auf **Applications** (Programme) ziehen.
 
 Beim ersten Start blockiert macOS die App, weil die App nicht bei Apple notarisiert ist.
@@ -93,6 +103,8 @@ und *Kontrast erhöhen*.
 
 ## Grenzen
 
+- Bei vielen Punkten im Gesicht entfernt die Automatik rote Pickel und lässt braune Sommersprossen stehen. In
+  überbelichteten Fotos kann sie beides nicht unterscheiden und lässt die meisten Punkte stehen.
 - LaMa rechnet mit 768 × 768 Pixeln je Stelle samt Umgebung. Große Löcher in hochauflösenden
   Bildern werden weicher als ihre Umgebung.
 - Die Hautretusche ist eine Frequenztrennung, kein generatives Gesichtsmodell.
