@@ -118,7 +118,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         case #selector(chooseRemove): item.state = model.tool == .remove ? .on : .off; return model.editor != nil && model.ready
         case #selector(chooseSkin): item.state = model.skinTool ? .on : .off; return model.editor != nil && model.ready
         case #selector(chooseLight): item.state = model.tool == .light ? .on : .off; return model.editor != nil && model.ready
-        case #selector(automatic): return model.tool != .light && model.editor != nil && model.busy == nil && !(model.skinTool && model.isLive)
+        case #selector(automatic): return model.editor != nil && model.busy == nil && !(model.skinTool && model.isLive)
         case #selector(runTool): return model.tool != .light && model.busy == nil && (model.hasMask || model.skinTool && !model.isLive && model.editor != nil)
         case #selector(clearMask): return model.tool != .light && model.busy == nil && model.hasMask
         case #selector(invertMask): return model.tool != .light && model.busy == nil && model.editor != nil && !model.isLive

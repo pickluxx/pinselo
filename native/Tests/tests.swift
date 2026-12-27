@@ -224,6 +224,33 @@ func lightTest() throws {
     check(back[0].tool == step.tool && back[0].mask!.extract(im.bounds) == layer.extract(im.bounds), "Rezept für Photoshop")
 }
 
+func autoLightTest() throws {
+    print("Dodge & Burn, Automatik")
+    // Helle und dunkle Flecken auf Stirn und Wangen, dieselben Stellen im Vergleichsbild ohne Flecken.
+    let patches = [(400.0, 290.0, -0.10), (470.0, 270.0, 0.08), (560.0, 280.0, -0.09), (350.0, 540.0, -0.10), (390.0, 590.0, 0.08), (640.0, 560.0, -0.10), (600.0, 600.0, 0.08), (500.0, 330.0, 0.07)]
+    for size in [1000, 3000] {
+        let clean = portrait(size, spots: []), k = Double(size) / 1000, im = clean.copy()
+        for y in 0..<size { for x in 0..<size { var f = 1.0
+            for p in patches { let q = hypot(Double(x) / k - p.0, Double(y) / k - p.1) / 14; if q < 3 { f *= 1 + p.2 * exp(-q * q) } }
+            if f != 1 { for c in 0..<3 { im.at(x, y)[c] = UInt16(min(65535, Double(im.at(x, y)[c]) * f)) } } } }
+        func mean(_ i: PixelImage, _ x: Double, _ y: Double, _ r: Double) -> Double { var s = 0.0, n = 0.0
+            for yy in Int((y - r) * k)..<Int((y + r) * k) { for xx in Int((x - r) * k)..<Int((x + r) * k) { s += Double(i.at(xx, yy)[1]) / 65535; n += 1 } }; return s / n }
+        let a = try Analysis(im, work: Work()), t = Date(), even = a.lightLayer(.even, within: nil)!, time = Date().timeIntervalSince(t)
+        let out = im.copy(); try Engine.apply(Step(tool: .light(LightSettings(strength: 70, tones: .all)), mask: even), to: out, work: Work())
+        let was = patches.map { abs(mean(im, $0.0, $0.1, 5) - mean(clean, $0.0, $0.1, 5)) }.reduce(0, +), now = patches.map { abs(mean(out, $0.0, $0.1, 5) - mean(clean, $0.0, $0.1, 5)) }.reduce(0, +)
+        check(a.faces.count == 1 && now < was * 0.6, String(format: "%d px: Flecken auf %.0f %% gemildert, %.1f s", size, now / was * 100, time))
+        check(mean(out, 405, 430, 14) == mean(im, 405, 430, 14) && mean(out, 60, 60, 30) == mean(im, 60, 60, 30), "Augen und Hintergrund bitgenau")
+        // Poren: feinste Unterschiede benachbarter Pixel müssen bleiben.
+        func grain(_ i: PixelImage) -> Double { var s = 0.0; for y in Int(260 * k)..<Int(320 * k) { for x in Int(430 * k)..<Int(560 * k) { s += abs(Double(i.at(x, y)[1]) - Double(i.at(x + 1, y)[1])) } }; return s }
+        check(abs(grain(out) / grain(im) - 1) < 0.05, "Poren bleiben")
+        let form = a.lightLayer(.sculpt, within: nil)!, shaped = im.copy(); try Engine.apply(Step(tool: .light(LightSettings(strength: 50, tones: .all)), mask: form), to: shaped, work: Work())
+        let before = mean(im, 500, 300, 25) - mean(im, 335, 500, 20), after = mean(shaped, 500, 300, 25) - mean(shaped, 335, 500, 20)
+        check(after > before * 1.15 && after < before * 2, String(format: "Modellieren: Stirn zu Wange %.3f → %.3f", before, after))
+        if size == 1000 { for (n, i) in [("vorher", im), ("ausgeglichen", out), ("modelliert", shaped)] { try i.save(shots.appendingPathComponent("db_\(n).png"), type: .png) } }
+    }
+    let wall = try Analysis(scene(1200, 800, ball: nil), work: Work()); print("  Mauer:", wall.lightLayer(.even, within: nil) == nil ? "keine Haut" : "als Haut erkannt")
+}
+
 /// Gezeichnetes Porträt mit Flecken an bekannten Stellen.
 func portrait(_ size: Int, spots: [(x: Double, y: Double, r: Double)], shine: [(x: Double, y: Double, r: Double, a: Double)] = []) -> PixelImage {
     let n = Double(size), space = CGColorSpace(name: CGColorSpace.sRGB)!
@@ -430,6 +457,10 @@ func auto() throws {
     check(model.ready && !model.hasMask && model.stepCount == 3, "Werkzeugwechsel mitten im Strich")
     model.tool = .light; model.reset(); check(same(e5.current, e5.original) && !model.canReset, "Zurücksetzen"); model.undo(); check(model.stepCount == 3, "und zurückgeholt")
     while model.canUndo { model.undo(); wait() }; check(same(e5.current, e5.original), "Alles rückgängig"); model.burning = false
+    model.runAutomatic(); wait(); check(model.stepCount == 1 && model.light.strength == 70, "Automatik im Fenster: \(model.notice ?? "-")"); shot("db_auto.png")
+    let evened = e5.current.copy(); model.brush.radius = 40; tap(spot); check(model.stepCount == 1 && !same(e5.current, evened), "Weitermalen in derselben Ebene"); model.undo(); check(same(e5.current, evened), "Strich zurück")
+    model.light.strength = 0; check(same(e5.current, e5.original), "Regler auf 0 zeigt das Original"); model.light.strength = 70
+    model.autoLight(.sculpt); wait(); check(model.stepCount == 2 && model.light.strength == 50, "Modellieren darüber: \(model.notice ?? "-")"); model.undo(); model.undo(); check(same(e5.current, e5.original), "Automatik rückgängig")
     model.open(sky); wait(); model.brush.radius = 700; var slow = 0.0
     c.mouseDown(with: mouse(.leftMouseDown, at(CGPoint(x: 1000, y: 1000))))
     for i in 1...20 { let t = Date(); c.mouseDragged(with: mouse(.leftMouseDragged, at(CGPoint(x: 1000 + i * 150, y: 1000 + i * 60)))); slow = max(slow, Date().timeIntervalSince(t)) }
@@ -487,7 +518,7 @@ func auto() throws {
     @MainActor static func main() {
         try? FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: tmp) }
-        do { if ProcessInfo.processInfo.environment["LAIR_ONLY_AUTO"] == nil { try core(); try smoothImages(); try tiling(); try glossTest(); try lightTest(); try ui() }; try auto() } catch { print("  FAIL Ausnahme:", error); failures += 1 }
+        do { if ProcessInfo.processInfo.environment["LAIR_ONLY_AUTO"] == nil { try core(); try smoothImages(); try tiling(); try glossTest(); try lightTest(); try autoLightTest(); try ui() }; try auto() } catch { print("  FAIL Ausnahme:", error); failures += 1 }
         print(failures == 0 ? "\nALLE TESTS OK" : "\n\(failures) FEHLER")
         try? FileManager.default.removeItem(at: tmp); exit(failures == 0 ? 0 : 1)
     }

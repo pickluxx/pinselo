@@ -189,6 +189,11 @@ struct ContentView: View {
     }
 
     @ViewBuilder private var lightControls: some View {
+        card(.automatic, "wand.and.stars") {
+            Button(L(.evenSkin)) { model.autoLight(.even) }.buttonStyle(ActionStyle(prominent: model.stepCount == 0))
+            Button(L(.sculpt)) { model.autoLight(.sculpt) }.buttonStyle(ActionStyle(prominent: false))
+            hint(.lightAutoHint)
+        }
         card(.brush, "paintbrush.pointed") {
             Tiles(selection: $model.burning, large: false, items: [(false, L(.dodge), "sun.max"), (true, L(.burn), "moon")])
                 .accessibilityLabel(L(.brushKind))

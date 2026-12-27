@@ -426,6 +426,27 @@ final class EditorModel: ObservableObject {
         }
     }
 
+    /// Dodge & Burn automatisch: legt eine eigene Ebene an, die sich danach regeln und weiter bemalen lässt.
+    func autoLight(_ kind: Analysis.Light) {
+        guard tool == .light, busy == nil, stroke == nil, let editor else { return }
+        let area = session?.selection
+        run(L(.detecting), { work -> (Region, Int)? in
+            let analysis = try Analysis(editor.current, work: work.part(0, 0.7))
+            guard let map = analysis.lightLayer(kind, within: area) else { return nil }
+            try work.step(0.8)
+            let settings = LightSettings(strength: kind == .even ? 70 : 50, tones: .all)
+            guard let region = try editor.apply(Step(tool: .light(settings), mask: map), work: work.part(0.8, 1)) else { return nil }
+            return (region, analysis.faces.count)
+        }) { [weak self] result in
+            guard let self else { return }
+            guard let (region, faces) = result else { self.notice = L(.noSkin); return }
+            self.unsaved = true
+            self.show(region)
+            self.adoptLive()
+            self.notice = L(faces == 0 ? .lightNoFace : kind == .even ? .didEven : .didSculpt)
+        }
+    }
+
     private func setMask(_ new: Mask) {
         guard let full = editor?.original.bounds else { return }
         maskHistory.append((full, mask.extract(full)))
@@ -512,7 +533,7 @@ final class EditorModel: ObservableObject {
         switch tool {
         case .remove: autoRemove(markOnly: false)
         case .skin: autoSkin()
-        case .light: break
+        case .light: autoLight(.even)
         }
     }
 

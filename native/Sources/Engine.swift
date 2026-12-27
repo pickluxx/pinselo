@@ -411,10 +411,13 @@ enum Engine {
 
     // MARK: Dodge & Burn
 
+    /// Größte Änderung einer Ebene bei voller Stärke, als natürlicher Logarithmus.
+    static let lightRange: Float = 0.6
+
     /// Rechnet den Bereich `area` aus den unveränderten Pixeln `source` (sie decken `region` ab).
     /// Alle Kanäle bekommen denselben Faktor, der Farbton bleibt. Aufhellen läuft weich gegen Weiß aus.
     static func light(_ s: LightSettings, _ layer: Mask, from source: UnsafePointer<UInt16>, _ region: Region, to image: PixelImage, in area: Region) {
-        let table = (0..<256).map { 0.6 * Float(s.strength) / 100 * Float($0 - 128) / 127 }
+        let table = (0..<256).map { lightRange * Float(s.strength) / 100 * Float($0 - 128) / 127 }
         func ramp(_ v: Float, _ a: Float, _ b: Float) -> Float { let t = min(1, max(0, (v - a) / (b - a))); return t * t * (3 - 2 * t) }
         DispatchQueue.concurrentPerform(iterations: area.height) { row in
             let y = area.y0 + row, l = layer.row(y), out = image.at(area.x0, y)

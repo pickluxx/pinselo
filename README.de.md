@@ -4,7 +4,7 @@
 
 [English](README.md) · **Deutsch**
 
-> **Beta 0.1.0-beta.4**. Bitte nur mit Kopien deiner Fotos arbeiten.
+> **Beta 0.1.0-beta.5**. Bitte nur mit Kopien deiner Fotos arbeiten.
 
 ![Pinselo mit einer markierten Stelle](docs/screenshot-de.png)
 
@@ -16,7 +16,7 @@ Einziger fremder Bestandteil ist das KI-Modell LaMa, es steckt fertig umgewandel
 
 Voraussetzung: Mac mit Apple Silicon, macOS 13 oder neuer.
 
-1. `Pinselo-0.1.0-beta.4.dmg` aus den [Releases](https://github.com/pickluxx/pinselo/releases) laden und öffnen.
+1. `Pinselo-0.1.0-beta.5.dmg` aus den [Releases](https://github.com/pickluxx/pinselo/releases) laden und öffnen.
 2. **Pinselo** auf **Applications** (Programme) ziehen.
 
 Beim ersten Start blockiert macOS die App, weil die App nicht bei Apple notarisiert ist.
@@ -42,6 +42,8 @@ Entfernen: App in den Papierkorb legen.
 7. **Reparieren:** Über einen Fleck malen, beim Loslassen wird er ausgebessert.
 8. **Dodge & Burn:** Stellen durch Übermalen aufhellen oder abdunkeln, die Wirkung ist sofort sichtbar. *Auftrag je Strich* dosiert
    den Pinsel, *Gesamtstärke* regelt alle Striche nachträglich, *Tonbereich* begrenzt auf Tiefen, Mitten oder Lichter.
+   Automatisch: *Haut ausgleichen* mildert helle und dunkle Flecken, *Gesicht modellieren* betont Licht und Schatten. Beides legt eine
+   Ebene an, die sich regeln und weiter bemalen lässt.
 9. *Zurücksetzen* (Cmd + R) führt zum Originalbild zurück und stellt alle Regler auf Standard.
    *Rückgängig* holt alles wieder.
 10. *Sichern unter …* als TIFF, PNG, JPEG oder HEIC.

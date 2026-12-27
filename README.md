@@ -6,7 +6,7 @@
 
 Remove objects and retouch skin on your Mac. Everything runs locally: the app makes no network connections.
 
-> **Beta 0.1.0-beta.4**. Please work on copies of your photos.
+> **Beta 0.1.0-beta.5**. Please work on copies of your photos.
 
 ![Pinselo with a marked area](docs/screenshot-en.png)
 
@@ -14,7 +14,7 @@ Remove objects and retouch skin on your Mac. Everything runs locally: the app ma
 
 Requires a Mac with Apple silicon and macOS 13 or later. Tested on macOS 27 only so far.
 
-1. Download `Pinselo-0.1.0-beta.4.dmg` from [Releases](https://github.com/pickluxx/pinselo/releases) and open it.
+1. Download `Pinselo-0.1.0-beta.5.dmg` from [Releases](https://github.com/pickluxx/pinselo/releases) and open it.
 2. Drag **Pinselo** to **Applications**.
 
 macOS blocks the first launch because the app is not notarized by Apple. Allow it under
@@ -27,7 +27,7 @@ macOS blocks the first launch because the app is not notarized by Apple. Allow i
 - **Skin & portrait:** evens out skin tone, keeps pores, protects eyes, brows and lips. Sliders update live.
 - **Reduce shine:** tones down pale highlights on skin and keeps the pores.
 - **Correction brush:** after a portrait retouch, paint to take the effect back or apply it again in places.
-- **Dodge & Burn:** paint to lighten or darken, with a live preview. Flow per stroke, overall strength and tonal range are adjustable, and hues are kept.
+- **Dodge & Burn:** paint to lighten or darken, with a live preview. Flow per stroke, overall strength and tonal range are adjustable, and hues are kept. *Even Out Skin* softens light and dark patches automatically, *Sculpt Face* emphasizes light and shadow. Both create a layer you can adjust and keep painting on.
 - **Healing brush:** paint over a spot, it is fixed when you let go.
 - **Before/after split, undo, reset**, 8 and 16 bit, TIFF, PNG, JPEG and HEIC.
 - English, German, French, Spanish, Italian and Dutch. Light and dark mode follow the system.

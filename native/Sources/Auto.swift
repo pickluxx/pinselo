@@ -275,6 +275,50 @@ final class Analysis {
     }
 
     /// Bereich der Porträt-Automatik: Person ohne Augen, Brauen und Lippen, mit weichen Rändern.
+    enum Light { case even, sculpt }
+
+    /// Ebene für Dodge & Burn, nil ohne Haut. `even` gleicht helle und dunkle Stellen an ihre Umgebung an,
+    /// `sculpt` verstärkt die vorhandene Verteilung von Licht und Schatten im Gesicht.
+    func lightLayer(_ kind: Light, within area: Mask?) -> Mask? {
+        guard (0..<width * height).reduce(0, { $0 + (skin.p[$1] > 0.6 ? 1 : 0) }) > max(200, width * height / 400) else { return nil }
+        let unit = Float(faces.map(\.width).max() ?? Double(max(width, height)) / 3)
+        func blur(_ v: Plane, _ w: Plane, _ size: Float) -> Plane {
+            let s = max(0.8, unit * size), a = Filters.gauss(v.map { v.p[$0] * w.p[$0] }, s), b = Filters.gauss(w, s)
+            return a.map { b.p[$0] > 1e-3 ? a.p[$0] / b.p[$0] : v.p[$0] }
+        }
+        // Haare, Brauen und tiefe Schatten haben oft Hautfarbe. Was stark vom Ton der Umgebung abweicht, zählt nicht mit,
+        // sonst entstehen am Haaransatz und neben den Brauen Säume.
+        let values = (0..<skin.count).filter { skin.p[$0] > 0.6 }.map { luma.p[$0] }.sorted(), middle = values[values.count / 2]
+        func window(_ i: Int, _ ref: Float, _ from: Float, _ to: Float) -> Float { skin.p[i] * min(1, max(0, (to - abs(log(max(0.02, luma.p[i]) / max(0.02, ref)))) / (to - from))) }
+        var clean = luma.map { window($0, middle, 0.35, 0.6) }
+        for _ in 0..<2 {
+            let around = blur(luma, clean, 0.12)
+            clean = luma.map { window($0, around.p[$0], 0.22, 0.4) }
+        }
+        let near = blur(luma, clean, kind == .even ? 0.009 : 0.05), wide = blur(luma, clean, kind == .even ? 0.06 : 0.35)
+        // Zu geschützten Stellen und zum Rand der Haut hin läuft die Wirkung weich aus.
+        let r = max(1, Int(unit * 0.012)), hole = Filters.maximum(clean.map { clean.p[$0] < 0.4 ? 1 : 0 }, r), soft = Filters.gauss(hole, max(1, unit * 0.02))
+        let change = near.map { i -> Float in
+            let edge = pow(max(0, 1 - soft.p[i]), 2) * (hole.p[i] > 0 && soft.p[i] > 0.97 ? 0 : 1), d = log(max(0.02, wide.p[i]) / max(0.02, near.p[i]))
+            switch kind {
+            case .even: return d / (1 + pow(d / 0.2, 2)) * edge        // starke Unterschiede sind Form, keine Flecken
+            case .sculpt: return -0.9 * d / (1 + abs(d) / 0.25) * edge
+            }
+        }
+        let out = Mask(width: image.width, height: image.height)
+        DispatchQueue.concurrentPerform(iterations: image.height) { y in
+            let v = min(max((Double(y) + 0.5) / scale - 0.5, 0), Double(height - 1)), j = Int(v), j1 = min(j + 1, height - 1), fy = Float(v - Double(j))
+            let o = out.row(y), a = change.p + j * width, b = change.p + j1 * width
+            for x in 0..<image.width {
+                let u = min(max((Double(x) + 0.5) / scale - 0.5, 0), Double(width - 1)), i = Int(u), i1 = min(i + 1, width - 1), fx = Float(u - Double(i))
+                var c = (a[i] * (1 - fx) + a[i1] * fx) * (1 - fy) + (b[i] * (1 - fx) + b[i1] * fx) * fy
+                if let area { c *= Float(area.row(y)[x]) / 255 }
+                o[x] = UInt8(min(255, max(0, 128 + (c / Engine.lightRange * 127).rounded())))
+            }
+        }
+        return out
+    }
+
     func portraitMask(within area: Mask?) -> Mask {
         let plane = Plane(width, height)
         for y in 0..<height { for x in 0..<width {

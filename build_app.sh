@@ -4,7 +4,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 WORK="$ROOT/build-app" ; DIST="${DIST:-$ROOT/dist}"
 APP="$DIST/Pinselo.app"
-VERSION="0.1.0-beta.4"
+VERSION="0.1.0-beta.5"
 rm -rf "$WORK" "$APP"
 mkdir -p "$DIST" "$WORK" "$APP/Contents/MacOS" "$APP/Contents/Resources"
 
